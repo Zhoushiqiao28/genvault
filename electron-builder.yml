@@ -1,0 +1,40 @@
+appId: com.genvault.desktop
+productName: GenVault
+copyright: Copyright © 2026 GenVault Studio
+directories:
+  output: release
+  buildResources: build-resources
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - "!seller-tools/**"
+  - "!tests/**"
+  - "!release-kit/**"
+  - "!demo-library/**"
+extraResources:
+  - from: demo-library
+    to: demo-library
+asarUnpack:
+  - "**/node_modules/sharp/**"
+  - "**/node_modules/@img/**"
+win:
+  target:
+    - target: portable
+      arch:
+        - x64
+    - target: nsis
+      arch:
+        - x64
+  icon: build-resources/icon.png
+portable:
+  artifactName: "GenVault-${version}-win-x64-portable.${ext}"
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: "GenVault-Setup-${version}-win-x64.${ext}"
+appx:
+  identityName: GenVaultStudio.GenVault
+  publisherDisplayName: GenVault Studio
+  applicationId: GenVault
+  backgroundColor: "#0c0f16"

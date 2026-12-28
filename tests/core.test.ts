@@ -1,0 +1,685 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compareMetadata } from '../core/diff/diffEngine.js';
+import {
+  buildBurstGroups,
+  computeDHash,
+  findSimilarAssets,
+  hammingDistanceHex64,
+  stripQualityBoilerplate,
+} from '../core/hash/dhash.js';
+import type { AssetRecord } from '../core/types.js';
+import { VaultIndexer } from '../core/indexer/vaultIndexer.js';
+import {
+  activatePolarKey,
+  deactivatePolarKey,
+  evaluateStoredPolarLicense,
+} from '../core/license/polarLicense.js';
+import { signLicenseKey, verifyLicenseKey } from '../core/license/licenseManager.js';
+import { parseAssetBuffer, parseAssetFile } from '../core/parsers/index.js';
+import { sanitizeFileToDir } from '../core/sanitizer/index.js';
+import {
+  createA1111Jpeg,
+  createComfyMp4,
+  createComfyWebp,
+  createGradientPng,
+  createStealthNovelAiPng,
+  injectPngTextChunks,
+  SAMPLE_COMFY_PROMPT_A,
+  SAMPLE_COMFY_PROMPT_B,
+} from './fixturesHelper.js';
+
+let tmpDir = '';
+
+beforeAll(async () => {
+  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'genvault-test-'));
+});
+
+afterAll(async () => {
+  if (tmpDir) {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+describe('GenVault Core Metadata Parsers & Lossless Sanitizer', () => {
+  it('parses ComfyUI PNG (including rgthree Power Lora Loader + privacy paths) and strips losslessly', async () => {
+    const basePng = await createGradientPng(128, 128, [16, 185, 129], [59, 130, 246]);
+    const comfyPng = injectPngTextChunks(basePng, {
+      prompt: JSON.stringify(SAMPLE_COMFY_PROMPT_A),
+      workflow: JSON.stringify({ nodes: [{ id: 1, type: 'SaveImage', widgets_values: ['C:\\Users\\TaroYamada\\secret'] }] }),
+    });
+
+    const srcPath = path.join(tmpDir, 'comfy_a.png');
+    await fs.writeFile(srcPath, comfyPng);
+
+    const parsed = await parseAssetFile(srcPath, { customKeywords: ['client_secret_project'] });
+    expect(parsed.generator).toBe('comfyui');
+    expect(parsed.width).toBe(128);
+    expect(parsed.height).toBe(128);
+    expect(parsed.positivePrompt).toContain('cyberpunk rooftop');
+    expect(parsed.negativePrompt).toContain('bad anatomy');
+    expect(parsed.models).toEqual(['animagineXL_v40Opt.safetensors']);
+    expect(parsed.loras.map((l) => l.name)).toEqual([
+      'cyberpunk_neon_xl_v2.safetensors',
+      'detail_tweaker_xl.safetensors',
+    ]);
+    expect(parsed.steps).toBe(28);
+    expect(parsed.cfgScale).toBe(6.5);
+    expect(parsed.seed).toBe('4281994021');
+    expect(parsed.privacyFindings.some((f) => f.type === 'windows_path')).toBe(true);
+    expect(parsed.privacyFindings.some((f) => f.type === 'custom_keyword')).toBe(true);
+
+    // Lossless sanitize to export directory
+    const outDir = path.join(tmpDir, 'clean_export');
+    const res = await sanitizeFileToDir(srcPath, {
+      outputDir: outDir,
+      stripMetadata: true,
+      stripStealth: true,
+      sanitizeJsonPaths: true,
+      customKeywords: ['client_secret_project'],
+      preserveSubfolders: false,
+    });
+    expect(res.verifiedClean).toBe(true);
+    expect(res.strippedChunks).toContain('tEXt');
+    expect(res.bytesAfter).toBeLessThan(res.bytesBefore);
+
+    // Original must remain untouched!
+    const origCheck = await parseAssetFile(srcPath);
+    expect(origCheck.hasWorkflow).toBe(true);
+  });
+
+  it('detects and completely destroys NovelAI Stealth PNG LSB metadata', async () => {
+    const stealthPayload = JSON.stringify({
+      Software: 'NovelAI',
+      Source: 'NovelAI Diffusion V4',
+      Description: '1girl, starlight library, floating books, masterpiece',
+      Comment: JSON.stringify({
+        prompt: '1girl, starlight library, floating books, masterpiece',
+        uc: 'lowres, bad hands',
+        steps: 28,
+        scale: 5.5,
+        seed: 77712345,
+        sampler: 'k_euler_ancestral',
+      }),
+    });
+
+    const stealthPng = await createStealthNovelAiPng(160, 160, stealthPayload);
+    const srcPath = path.join(tmpDir, 'novelai_stealth.png');
+    await fs.writeFile(srcPath, stealthPng);
+
+    const parsed = await parseAssetFile(srcPath);
+    expect(parsed.hasStealthMetadata).toBe(true);
+    expect(parsed.stealthMode).toBe('alpha');
+    expect(parsed.generator).toBe('novelai');
+    expect(parsed.positivePrompt).toContain('starlight library');
+    expect(parsed.privacyFindings.some((f) => f.type === 'stealth_metadata')).toBe(true);
+
+    const outDir = path.join(tmpDir, 'clean_stealth');
+    const res = await sanitizeFileToDir(srcPath, {
+      outputDir: outDir,
+      stripMetadata: true,
+      stripStealth: true,
+      sanitizeJsonPaths: false,
+      customKeywords: [],
+      preserveSubfolders: false,
+    });
+
+    expect(res.stealthRemoved).toBe(true);
+    expect(res.verifiedClean).toBe(true);
+
+    const cleanParsed = await parseAssetFile(res.outputPath);
+    expect(cleanParsed.hasStealthMetadata).toBe(false);
+    expect(cleanParsed.positivePrompt).toBe('');
+  });
+
+  it('parses ComfyUI WebP EXIF and losslessly strips without re-encoding', async () => {
+    const webpBuf = await createComfyWebp(
+      128,
+      96,
+      JSON.stringify(SAMPLE_COMFY_PROMPT_A),
+      JSON.stringify({ nodes: [] }),
+    );
+    const srcPath = path.join(tmpDir, 'comfy_flux.webp');
+    await fs.writeFile(srcPath, webpBuf);
+
+    const parsed = await parseAssetFile(srcPath);
+    expect(parsed.generator).toBe('comfyui');
+    expect(parsed.width).toBe(128);
+    expect(parsed.height).toBe(96);
+    expect(parsed.positivePrompt).toContain('cyberpunk rooftop');
+
+    const res = await sanitizeFileToDir(srcPath, {
+      outputDir: path.join(tmpDir, 'clean_webp'),
+      stripMetadata: true,
+      stripStealth: true,
+      sanitizeJsonPaths: false,
+      customKeywords: [],
+      preserveSubfolders: false,
+    });
+    expect(res.verifiedClean).toBe(true);
+    expect(res.strippedChunks).toContain('EXIF');
+  });
+
+  it('parses A1111/Forge JPEG EXIF UserComment (UTF-16BE) and strips losslessly', async () => {
+    const params = [
+      'masterpiece, 1boy, mecha pilot, dramatic lighting, <lora:mechaStyleV3:0.85>',
+      'Negative prompt: ugly, worst quality, text',
+      'Steps: 30, Sampler: DPM++ 2M, Schedule type: Karras, CFG scale: 7, Seed: 11223344, Size: 832x1216, Model: ponyDiffusionV6XL, Version: f2.0.1v1.10.1-previous-555-gforge',
+    ].join('\n');
+
+    const jpgBuf = await createA1111Jpeg(128, 128, params);
+    const srcPath = path.join(tmpDir, 'forge_mecha.jpg');
+    await fs.writeFile(srcPath, jpgBuf);
+
+    const parsed = await parseAssetFile(srcPath);
+    expect(parsed.generator).toBe('forge');
+    expect(parsed.positivePrompt).toContain('mecha pilot');
+    expect(parsed.negativePrompt).toContain('worst quality');
+    expect(parsed.models).toEqual(['ponyDiffusionV6XL']);
+    expect(parsed.loras[0]).toEqual({ name: 'mechaStyleV3', modelStrength: 0.85, clipStrength: undefined });
+    expect(parsed.steps).toBe(30);
+
+    const res = await sanitizeFileToDir(srcPath, {
+      outputDir: path.join(tmpDir, 'clean_jpg'),
+      stripMetadata: true,
+      stripStealth: false,
+      sanitizeJsonPaths: false,
+      customKeywords: [],
+      preserveSubfolders: false,
+    });
+    expect(res.verifiedClean).toBe(true);
+    expect(res.strippedChunks).toContain('APP1');
+  });
+
+  it('parses ComfyUI VideoHelperSuite / Wan2.1 MP4 metadata and scrubs to free box losslessly', async () => {
+    const mp4Buf = createComfyMp4(
+      720,
+      480,
+      JSON.stringify({ prompt: SAMPLE_COMFY_PROMPT_A }),
+    );
+    const srcPath = path.join(tmpDir, 'wan21_clip.mp4');
+    await fs.writeFile(srcPath, mp4Buf);
+
+    const parsed = await parseAssetFile(srcPath);
+    expect(parsed.generator).toBe('comfyui');
+    expect(parsed.width).toBe(720);
+    expect(parsed.height).toBe(480);
+    expect(parsed.positivePrompt).toContain('cyberpunk rooftop');
+
+    const res = await sanitizeFileToDir(srcPath, {
+      outputDir: path.join(tmpDir, 'clean_mp4'),
+      stripMetadata: true,
+      stripStealth: false,
+      sanitizeJsonPaths: false,
+      customKeywords: [],
+      preserveSubfolders: false,
+    });
+    expect(res.verifiedClean).toBe(true);
+    expect(res.strippedChunks).toContain('udta');
+    // Identical file size proves chunk offsets (stco/co64) are untouched!
+    expect(res.bytesAfter).toBe(res.bytesBefore);
+  });
+
+  it('sanitizes ComfyUI .json workflow removing Windows paths, API keys, and local IPs while keeping valid JSON', async () => {
+    const dirtyWorkflow = {
+      nodes: [
+        {
+          id: 1,
+          type: 'LoadImage',
+          widgets_values: ['C:\\Users\\HanakoSato\\Desktop\\private_ref.png'],
+        },
+        {
+          id: 2,
+          type: 'OpenAINode',
+          widgets_values: ['sk-proj-1234567890abcdefghijklmnop', 'http://192.168.1.55:8188'],
+        },
+      ],
+    };
+    const srcPath = path.join(tmpDir, 'dirty_workflow.json');
+    await fs.writeFile(srcPath, JSON.stringify(dirtyWorkflow, null, 2), 'utf8');
+
+    const parsed = await parseAssetFile(srcPath);
+    expect(parsed.privacyFindings.length).toBeGreaterThanOrEqual(3);
+
+    const res = await sanitizeFileToDir(srcPath, {
+      outputDir: path.join(tmpDir, 'clean_json'),
+      stripMetadata: false,
+      stripStealth: false,
+      sanitizeJsonPaths: true,
+      customKeywords: [],
+      preserveSubfolders: false,
+    });
+    expect(res.verifiedClean).toBe(true);
+
+    const cleanedText = await fs.readFile(res.outputPath, 'utf8');
+    expect(cleanedText).not.toContain('HanakoSato');
+    expect(cleanedText).not.toContain('sk-proj-');
+    expect(cleanedText).not.toContain('192.168.1.55');
+    expect(cleanedText).toContain('<REDACTED_PATH>/private_ref.png');
+    expect(() => JSON.parse(cleanedText)).not.toThrow();
+  });
+});
+
+describe('A/B Parameter & ComfyUI Node Diff Engine', () => {
+  it('highlights weight changes, added/removed prompt tokens, LoRA diffs, and ComfyUI node diffs', async () => {
+    const metaA = await parseAssetBuffer(
+      Buffer.from(JSON.stringify(SAMPLE_COMFY_PROMPT_A)),
+      'json',
+    );
+    const metaB = await parseAssetBuffer(
+      Buffer.from(JSON.stringify(SAMPLE_COMFY_PROMPT_B)),
+      'json',
+    );
+
+    const report = compareMetadata(metaA, metaB);
+    expect(report.totalDifferences).toBeGreaterThan(0);
+    expect(
+      report.positiveTokens.some(
+        (t) => t.status === 'weight_changed' && t.weightA === '1.2' && t.weightB === '1.4',
+      ),
+    ).toBe(true);
+    expect(report.positiveTokens.some((t) => t.status === 'added' && t.token.includes('golden bokeh'))).toBe(true);
+    expect(report.positiveTokens.some((t) => t.status === 'removed' && t.token.includes('neon reflections'))).toBe(true);
+    expect(report.loraDiffs.some((l) => l.name === 'cyberpunk_neon_xl_v2.safetensors' && l.status === 'modified')).toBe(true);
+    expect(report.comfyNodeDiffs.some((n) => n.classType === 'KSampler' && n.status === 'modified')).toBe(true);
+  });
+});
+
+describe('Perceptual dHash & VaultIndexer Burst Grouping', () => {
+  it('computes close dHash for similar images and groups seed bursts', async () => {
+    const img1 = await createGradientPng(128, 128, [30, 64, 175], [236, 72, 153], 0.1);
+    const img2 = await createGradientPng(128, 128, [32, 66, 178], [234, 70, 150], 0.12);
+    const img3 = await createGradientPng(128, 128, [250, 204, 21], [20, 83, 45], 3.8);
+
+    const h1 = await computeDHash(img1);
+    const h2 = await computeDHash(img2);
+    const h3 = await computeDHash(img3);
+    expect(h1).toBeDefined();
+    expect(h2).toBeDefined();
+    expect(h3).toBeDefined();
+    expect(hammingDistanceHex64(h1!, h2!)).toBeLessThanOrEqual(6);
+
+    const vaultDir = path.join(tmpDir, 'vault_burst');
+    await fs.mkdir(vaultDir, { recursive: true });
+    await fs.writeFile(
+      path.join(vaultDir, 'burst_01.png'),
+      injectPngTextChunks(img1, { prompt: JSON.stringify(SAMPLE_COMFY_PROMPT_A) }),
+    );
+    await fs.writeFile(
+      path.join(vaultDir, 'burst_02.png'),
+      injectPngTextChunks(img2, { prompt: JSON.stringify(SAMPLE_COMFY_PROMPT_A) }),
+    );
+    await fs.writeFile(
+      path.join(vaultDir, 'other.png'),
+      injectPngTextChunks(img3, { prompt: JSON.stringify(SAMPLE_COMFY_PROMPT_B) }),
+    );
+
+    const indexer = new VaultIndexer(
+      path.join(tmpDir, 'cache.json'),
+      path.join(tmpDir, 'thumbs'),
+    );
+    const { assets, burstGroups, stats } = await indexer.indexFolder(vaultDir, false, undefined, {
+      generateThumbs: false,
+      checkStealthPng: false,
+    });
+
+    expect(assets.length).toBe(3);
+    expect(stats.truncatedByFreeLimit).toBe(false);
+    expect(burstGroups.length).toBe(1);
+    expect(burstGroups[0].count).toBe(2);
+    expect(stats.models[0].name).toBe('animagineXL_v40Opt.safetensors');
+
+    const searchRes = indexer.searchAssets({
+      query: 'cyberpunk -golden',
+      generator: 'all',
+      format: 'all',
+      model: '',
+      lora: '',
+      minRating: 0,
+      onlyPicked: false,
+      onlyPrivacyAlerts: false,
+      onlyHasWorkflow: false,
+      sortBy: 'mtime_desc',
+      groupBursts: true,
+    });
+    expect(searchRes.length).toBe(1); // Burst collapsed to 1 representative!
+  });
+
+  it('classifies exact binary duplicates, rejects shared boilerplate false positives, and prevents transitive chaining', () => {
+    const mkAsset = (overrides: Partial<AssetRecord> & { id: string }): AssetRecord => ({
+      filePath: `/vault/${overrides.id}.png`,
+      fileName: `${overrides.id}.png`,
+      dirPath: '/vault',
+      relativeDir: '.',
+      sizeBytes: 100000,
+      mtimeMs: 1000,
+      format: 'png',
+      rating: 0,
+      picked: false,
+      rejected: false,
+      userTags: [],
+      metadata: {
+        generator: 'comfyui',
+        format: 'png',
+        width: 1024,
+        height: 1024,
+        positivePrompt: '',
+        negativePrompt: '',
+        models: ['testModel.safetensors'],
+        loras: [],
+        hasWorkflow: false,
+        hasStealthMetadata: false,
+        privacyFindings: [],
+      },
+      ...overrides,
+    });
+
+    // 1. Exact duplicate pair (same size + contentHash)
+    const dupA = mkAsset({ id: 'dup_a', sizeBytes: 512000, contentHash: 'deadbeef0001' });
+    const dupB = mkAsset({ id: 'dup_b', sizeBytes: 512000, contentHash: 'deadbeef0001' });
+
+    // 2. Two completely different images sharing an identical >200-char quality boilerplate prefix
+    const boilerplate =
+      '(masterpiece:1.2), (best quality:1.3), ultra detailed, extremely detailed, absurdres, highres, very aesthetic, intricate details, 8k, 4k, newest, score_9, score_8_up, score_7_up, source_anime, sharp focus, ';
+    expect(stripQualityBoilerplate(boilerplate + 'crimson knight, volcano')).toBe(
+      'crimson knight, volcano',
+    );
+    const bpKnight = mkAsset({
+      id: 'bp_knight',
+      dhash: '5555555555555555',
+      contentHash: 'hash_knight',
+      metadata: {
+        ...dupA.metadata,
+        positivePrompt: boilerplate + 'crimson knight standing on volcano, burning sword',
+      },
+    });
+    const bpOcean = mkAsset({
+      id: 'bp_ocean',
+      dhash: 'aaaaaaaaaaaaaaaa',
+      contentHash: 'hash_ocean',
+      metadata: {
+        ...dupA.metadata,
+        positivePrompt: boilerplate + 'blue whale swimming in deep coral ocean, sunlight rays',
+      },
+    });
+
+    // 3. Anchor chaining test: A(0 bits), B(5 bits from A), C(10 bits from A, 5 bits from B)
+    // With balanced maxDist=6, A and C must NOT be chained together into one group!
+    const chainA = mkAsset({
+      id: 'chain_a',
+      mtimeMs: 100,
+      dhash: '0000000000000000',
+      contentHash: 'chain_1',
+    });
+    const chainB = mkAsset({
+      id: 'chain_b',
+      mtimeMs: 200,
+      dhash: '000000000000001f', // 5 bits different from A
+      contentHash: 'chain_2',
+    });
+    const chainC = mkAsset({
+      id: 'chain_c',
+      mtimeMs: 300,
+      dhash: '00000000000003ff', // 10 bits different from A, 5 from B
+      contentHash: 'chain_3',
+    });
+
+    // 4. Same boilerplate-stripped core prompt (seed burst) with totally different dHash
+    const seedA = mkAsset({
+      id: 'seed_a',
+      dhash: '0f0f0f0f0f0f0f0f',
+      contentHash: 'seed_1',
+      metadata: {
+        ...dupA.metadata,
+        positivePrompt: '(masterpiece:1.2), silver-haired elf archer in misty cedar forest, moonlit',
+      },
+    });
+    const seedB = mkAsset({
+      id: 'seed_b',
+      dhash: 'f0f0f0f0f0f0f0f0',
+      contentHash: 'seed_2',
+      metadata: {
+        ...dupA.metadata,
+        positivePrompt: 'best quality, silver-haired elf archer in misty cedar forest, moonlit',
+      },
+    });
+
+    const pool = [dupA, dupB, bpKnight, bpOcean, chainA, chainB, chainC, seedA, seedB];
+    const balanced = buildBurstGroups(pool, 'balanced');
+
+    // Exact duplicate group comes first with 100% and 512000 reclaimableBytes
+    const exactGrp = balanced.groups.find((g) => g.reason === 'exact_duplicate');
+    expect(exactGrp).toBeDefined();
+    expect(exactGrp!.assetIds.sort()).toEqual(['dup_a', 'dup_b']);
+    expect(exactGrp!.similarityPct).toBe(100);
+    expect(exactGrp!.reclaimableBytes).toBe(512000);
+
+    // Distinct colors with identical dHash must NOT be falsely merged as visual_similar
+    const redSameHash = mkAsset({
+      id: 'red_same',
+      dhash: '1234567890abcdef',
+      colorSig: 'ff0000'.repeat(16),
+      contentHash: 'hash_red',
+    });
+    const blueSameHash = mkAsset({
+      id: 'blue_same',
+      dhash: '1234567890abcdef',
+      colorSig: '0000ff'.repeat(16),
+      contentHash: 'hash_blue',
+    });
+    const colorCheck = buildBurstGroups([redSameHash, blueSameHash], 'balanced');
+    expect(colorCheck.groups.length).toBe(0);
+
+    // Boilerplate pair must NOT be grouped
+    expect(balanced.assetToGroup.get('bp_knight')).toBeUndefined();
+    expect(balanced.assetToGroup.get('bp_ocean')).toBeUndefined();
+
+    // Anchor chaining prevented: chainC is NOT in chainA's group!
+    const chainGrp = balanced.groups.find((g) => g.reason === 'visual_similar');
+    expect(chainGrp).toBeDefined();
+    expect(chainGrp!.assetIds).toContain('chain_a');
+    expect(chainGrp!.assetIds).toContain('chain_b');
+    expect(chainGrp!.assetIds).not.toContain('chain_c');
+
+    // Seed burst matched after stripping different quality wrappers
+    const seedGrp = balanced.groups.find((g) => g.reason === 'seed_burst');
+    expect(seedGrp).toBeDefined();
+    expect(seedGrp!.assetIds.sort()).toEqual(['seed_a', 'seed_b']);
+
+    // Strict mode skips seed_burst and tightens dHash to <= 3 (excludes 5-bit chainA/chainB)
+    const strict = buildBurstGroups(pool, 'strict');
+    expect(strict.groups.some((g) => g.reason === 'exact_duplicate')).toBe(true);
+    expect(strict.groups.some((g) => g.reason === 'seed_burst')).toBe(false);
+    expect(strict.groups.some((g) => g.reason === 'visual_similar')).toBe(false);
+
+    // findSimilarAssets ranks chainB closer to chainA than chainC
+    const sim = findSimilarAssets(chainA, [chainA, chainB, chainC, bpOcean], 4);
+    expect(sim.map((s) => s.asset.id)).toEqual(['chain_a', 'chain_b', 'chain_c', 'bp_ocean']);
+    expect(sim[1].similarityPct).toBeGreaterThan(sim[2].similarityPct);
+  });
+});
+
+describe('Ed25519 Offline License Key System', () => {
+  it('validates properly signed Pro keys and rejects tampered or garbage keys', () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519', {
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+
+    const key = signLicenseKey(
+      { id: 'GV-TEST01', plan: 'pro', licensee: 'Test Buyer', issuedAt: '2026-12-28' },
+      privateKey,
+    );
+
+    const verified = verifyLicenseKey(key, publicKey);
+    expect(verified.isPro).toBe(true);
+    expect(verified.licensee).toBe('Test Buyer');
+    expect(verified.licenseId).toBe('GV-TEST01');
+
+    // Tamper trailing padding char AND middle signature char AND payload -> all must reject!
+    const tamperedEnd = key.slice(0, -1) + (key.endsWith('A') ? 'B' : 'A');
+    const midIdx = key.length - 12;
+    const tamperedMid = key.slice(0, midIdx) + (key[midIdx] === 'X' ? 'Y' : 'X') + key.slice(midIdx + 1);
+    const tamperedPayload = key.slice(0, 12) + (key[12] === 'X' ? 'Y' : 'X') + key.slice(13);
+    expect(verifyLicenseKey(tamperedEnd, publicKey).isPro).toBe(false);
+    expect(verifyLicenseKey(tamperedMid, publicKey).isPro).toBe(false);
+    expect(verifyLicenseKey(tamperedPayload, publicKey).isPro).toBe(false);
+    expect(verifyLicenseKey('GVPRO-fake.key', publicKey).isPro).toBe(false);
+  });
+});
+
+describe('Polar.sh 2-Device Online License Engine', () => {
+  const mockJsonResponse = (body: unknown, status = 200): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  it('activates a valid key, rejects limit reached, wrong benefit & unconfigured org, and supports deactivation', async () => {
+    const okFetch = (async () =>
+      mockJsonResponse({
+        id: 'act_polar_123',
+        license_key_id: 'lk_9001',
+        label: 'GenVault-gv-1111',
+        license_key: {
+          id: 'lk_9001',
+          benefit_id: 'ben_genvault_pro',
+          status: 'granted',
+          limit_activations: 2,
+          activations: [{ id: 'act_polar_123' }],
+          customer: { name: 'Alice Dev' },
+        },
+      })) as unknown as typeof fetch;
+
+    const okRes = await activatePolarKey('GV-KEY-VALID', 'gv-1111', {
+      fetchImpl: okFetch,
+      organizationId: 'org_genvault_01',
+      benefitId: 'ben_genvault_pro',
+    });
+    expect(okRes.ok).toBe(true);
+    expect(okRes.status.isPro).toBe(true);
+    expect(okRes.status.provider).toBe('polar');
+    expect(okRes.status.activationUsage).toBe(1);
+    expect(okRes.status.activationLimit).toBe(2);
+    expect(okRes.stored?.activationId).toBe('act_polar_123');
+
+    // Empty orgId safely reports NOT_CONFIGURED without network call
+    const uncfg = await activatePolarKey('GV-KEY-VALID', 'gv-1111', {
+      fetchImpl: okFetch,
+      organizationId: '',
+    });
+    expect(uncfg.ok).toBe(false);
+    expect(uncfg.errorCode).toBe('NOT_CONFIGURED');
+
+    // Limit reached (3rd PC trying leaked key)
+    const limitFetch = (async () =>
+      mockJsonResponse(
+        { detail: 'License key activation limit already reached' },
+        403,
+      )) as unknown as typeof fetch;
+
+    const limitRes = await activatePolarKey('GV-KEY-LEAKED', 'gv-3333', {
+      fetchImpl: limitFetch,
+      organizationId: 'org_genvault_01',
+    });
+    expect(limitRes.ok).toBe(false);
+    expect(limitRes.errorCode).toBe('LIMIT_REACHED');
+
+    // Wrong benefit rejected & auto-deactivated
+    let deactivateCalled = false;
+    const wrongProdFetch = (async (url: string) => {
+      if (url.endsWith('/deactivate')) {
+        deactivateCalled = true;
+        return new Response(null, { status: 204 });
+      }
+      return mockJsonResponse({
+        id: 'act_wrong',
+        license_key: {
+          id: 'lk_other',
+          benefit_id: 'ben_other_product',
+          status: 'granted',
+          limit_activations: 2,
+        },
+      });
+    }) as unknown as typeof fetch;
+
+    const wrongRes = await activatePolarKey('GV-OTHER', 'gv-1111', {
+      fetchImpl: wrongProdFetch,
+      organizationId: 'org_genvault_01',
+      benefitId: 'ben_genvault_pro',
+    });
+    expect(wrongRes.ok).toBe(false);
+    expect(wrongRes.errorCode).toBe('WRONG_PRODUCT');
+    expect(deactivateCalled).toBe(true);
+
+    // Explicit deactivation frees device slot
+    const deact = await deactivatePolarKey(
+      'GV-KEY-VALID',
+      'act_polar_123',
+      'org_genvault_01',
+      wrongProdFetch,
+    );
+    expect(deact.ok).toBe(true);
+  });
+
+  it('handles 24h cache, instant revocation (refund/BAN), and 14-day offline grace window', async () => {
+    const baseTime = 1_700_000_000_000;
+    const stored = {
+      key: 'GV-KEY-VALID',
+      activationId: 'act_polar_123',
+      organizationId: 'org_genvault_01',
+      licensee: 'Alice Dev',
+      licenseId: 'POLAR-lk_9001',
+      activationUsage: 1,
+      activationLimit: 2,
+      activatedAt: '2026-12-01',
+      lastValidatedAt: baseTime,
+    };
+
+    // 1. Within 24h -> trusts cache with zero network calls
+    let calls = 0;
+    const neverFetch = (async () => {
+      calls++;
+      throw new Error('Should not be called');
+    }) as unknown as typeof fetch;
+
+    const fresh = await evaluateStoredPolarLicense(stored, {
+      nowMs: baseTime + 2 * 3600 * 1000,
+      fetchImpl: neverFetch,
+    });
+    expect(fresh.status.isPro).toBe(true);
+    expect(fresh.status.offlineGrace).toBe(false);
+    expect(calls).toBe(0);
+
+    // 2. Older than 24h + Polar returns 404/revoked -> immediately revokes Pro!
+    const revokeFetch = (async () =>
+      mockJsonResponse({ detail: 'License key revoked' }, 404)) as unknown as typeof fetch;
+    const revoked = await evaluateStoredPolarLicense(stored, {
+      nowMs: baseTime + 30 * 3600 * 1000,
+      fetchImpl: revokeFetch,
+    });
+    expect(revoked.status.isPro).toBe(false);
+    expect(revoked.revoked).toBe(true);
+
+    // 3. Offline at day 5 -> grants offline grace (isPro=true, offlineGrace=true)
+    const offlineFetch = (async () => {
+      throw new Error('ENOTFOUND');
+    }) as unknown as typeof fetch;
+    const graceOk = await evaluateStoredPolarLicense(stored, {
+      nowMs: baseTime + 5 * 24 * 3600 * 1000,
+      fetchImpl: offlineFetch,
+    });
+    expect(graceOk.status.isPro).toBe(true);
+    expect(graceOk.status.offlineGrace).toBe(true);
+
+    // 4. Offline past 14-day grace (day 16) -> reverts to Free!
+    const graceExpired = await evaluateStoredPolarLicense(stored, {
+      nowMs: baseTime + 16 * 24 * 3600 * 1000,
+      fetchImpl: offlineFetch,
+    });
+    expect(graceExpired.status.isPro).toBe(false);
+  });
+});

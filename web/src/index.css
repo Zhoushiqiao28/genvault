@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    background-color: #090c12;
+    color: #e2e8f0;
+    font-family: 'Segoe UI Variable', 'Segoe UI', 'Yu Gothic UI', 'Meiryo', system-ui, -apple-system, sans-serif;
+  }
+}
+
+.pixel-crisp {
+  image-rendering: pixelated;
+}

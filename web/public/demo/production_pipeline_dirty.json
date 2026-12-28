@@ -1,0 +1,34 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "type": "CheckpointLoaderSimple",
+      "widgets_values": [
+        "animagineXL_v40Opt.safetensors"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "LoadImage",
+      "widgets_values": [
+        "C:\\Users\\TaroYamada\\Desktop\\ClientNDA_CharacterRef.png"
+      ]
+    },
+    {
+      "id": 3,
+      "type": "LLMHelperNode",
+      "widgets_values": [
+        "sk-proj-DEMO1234567890abcdefghijklmnop",
+        "http://192.168.1.42:8188"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "CLIPTextEncode",
+      "title": "Positive Prompt",
+      "widgets_values": [
+        "masterpiece, anime heroine, sunset rooftop, dramatic clouds"
+      ]
+    }
+  ]
+}

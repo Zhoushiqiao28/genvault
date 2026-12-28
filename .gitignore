@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-electron/
+release/
+demo-library/
+seller-tools/
+release-kit/
+*.pem
+*.log
+.DS_Store

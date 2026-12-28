@@ -1,0 +1,1282 @@
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  ClipboardCopy,
+  Columns2,
+  Copy,
+  Crown,
+  Download,
+  EyeOff,
+  FileJson,
+  GitCompareArrows,
+  Globe,
+  HardDrive,
+  Layers,
+  Lock,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
+import { compareMetadata } from '@core/diff/diffEngine.js';
+import { GENVAULT_CONFIG } from '@core/license/config.js';
+import { AdSlot } from './components/AdSlot.js';
+import {
+  analyzeBrowserFile,
+  copyCleanImageInBrowser,
+  sanitizeBrowserFile,
+  type WebAnalyzedFile,
+  type WebSanitizeResult,
+} from './browserEngine.js';
+import { createWebT, type WebLang } from './webI18n.js';
+
+function fmtBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export const App: React.FC = () => {
+  const [lang, setLang] = useState<WebLang>(() =>
+    typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('ja')
+      ? 'ja'
+      : 'en',
+  );
+  const t = useMemo(() => createWebT(lang), [lang]);
+
+  const [files, setFiles] = useState<WebAnalyzedFile[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [compareAId, setCompareAId] = useState<string | null>(null);
+  const [compareBId, setCompareBId] = useState<string | null>(null);
+  const [sandboxTab, setSandboxTab] = useState<'inspect' | 'diff'>('inspect');
+  const [diffMode, setDiffMode] = useState<'side' | 'swipe'>('side');
+  const [swipePos, setSwipePos] = useState(50);
+  const [dragOver, setDragOver] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
+  const [cleanResult, setCleanResult] = useState<WebSanitizeResult | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [overflowExtraCount, setOverflowExtraCount] = useState(0);
+  const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const ingestFileList = useCallback(async (rawFiles: Array<{ name: string; bytes: Uint8Array }>) => {
+    const analyzed: WebAnalyzedFile[] = [];
+    for (const rf of rawFiles) {
+      const item = await analyzeBrowserFile(rf.name, rf.bytes);
+      analyzed.push(item);
+    }
+    if (analyzed.length === 0) return;
+
+    setFiles((prev) => [...analyzed, ...prev]);
+    setActiveId(analyzed[0].id);
+    setCleanResult(null);
+
+    const imgs = analyzed.filter((a) => a.objectUrl);
+    if (imgs.length >= 2) {
+      setCompareAId(imgs[0].id);
+      setCompareBId(imgs[1].id);
+    } else if (imgs.length === 1) {
+      setCompareAId((cur) => cur ?? imgs[0].id);
+      setCompareBId((cur) => (cur ? cur : imgs[0].id));
+    }
+  }, []);
+
+  const handleBrowserFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const all = Array.from(fileList);
+    const maxBatch = GENVAULT_CONFIG.webMaxFilesPerBatch;
+    const accepted = all.slice(0, maxBatch);
+    setOverflowExtraCount(all.length > maxBatch ? all.length - maxBatch : 0);
+
+    const items: Array<{ name: string; bytes: Uint8Array }> = [];
+    for (const f of accepted) {
+      const ab = await f.arrayBuffer();
+      items.push({ name: f.name, bytes: new Uint8Array(ab) });
+    }
+    await ingestFileList(items);
+  };
+
+  const handleLoadDemo = async () => {
+    setLoadingDemo(true);
+    setOverflowExtraCount(0);
+    try {
+      const demoNames = [
+        'cyber_rooftop_0001.png',
+        'cyber_rooftop_variantB_golden.png',
+        'starlight_library_stealth.png',
+        'production_pipeline_dirty.json',
+      ];
+      const loaded: Array<{ name: string; bytes: Uint8Array }> = [];
+      for (const name of demoNames) {
+        const res = await fetch(`/demo/${name}`);
+        if (!res.ok) continue;
+        loaded.push({ name, bytes: new Uint8Array(await res.arrayBuffer()) });
+      }
+      setFiles([]);
+      await ingestFileList(loaded);
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
+  const activeFile = useMemo(
+    () => files.find((f) => f.id === activeId) ?? files[0] ?? null,
+    [files, activeId],
+  );
+  const fileA = useMemo(() => files.find((f) => f.id === compareAId) ?? null, [files, compareAId]);
+  const fileB = useMemo(() => files.find((f) => f.id === compareBId) ?? null, [files, compareBId]);
+  const diffReport = useMemo(
+    () => (fileA && fileB ? compareMetadata(fileA.metadata, fileB.metadata) : null),
+    [fileA, fileB],
+  );
+
+  const handleSanitizeDownload = async () => {
+    if (!activeFile) return;
+    const res = await sanitizeBrowserFile(activeFile);
+    setCleanResult(res);
+    const copy = new Uint8Array(res.cleanBytes.byteLength);
+    copy.set(res.cleanBytes);
+    const url = URL.createObjectURL(new Blob([copy], { type: res.mime }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = res.outName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const handleSanitizeCopy = async () => {
+    if (!activeFile) return;
+    const res = await sanitizeBrowserFile(activeFile);
+    setCleanResult(res);
+    try {
+      const ok = await copyCleanImageInBrowser(res.cleanBytes, res.mime);
+      if (ok) showToast(t('sandbox.copiedToast'));
+    } catch {
+      showToast('Clipboard permission unavailable in this browser context.');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#090c12] text-slate-100 flex flex-col">
+      {/* Sticky Navbar */}
+      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090c12]/88 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-4">
+          <a href="#" className="flex items-center gap-2.5">
+            <img src="/assets/icon.png" alt="GenVault" className="w-8 h-8 rounded-lg shadow" />
+            <span className="font-extrabold tracking-tight text-base text-white">GenVault</span>
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+              v1.3
+            </span>
+          </a>
+
+          <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300">
+            <a href="#sandbox" className="hover:text-white transition">
+              {t('nav.sandbox')}
+            </a>
+            <a
+              href="#sandbox"
+              onClick={() => setSandboxTab('diff')}
+              className="hover:text-white transition"
+            >
+              {t('nav.diff')}
+            </a>
+            <a href="#desktop" className="hover:text-white transition">
+              {t('nav.desktop')}
+            </a>
+            <a href="#guide" className="hover:text-white transition">
+              {t('nav.guide')}
+            </a>
+            <a href="#pricing" className="hover:text-white transition">
+              {t('nav.pricing')}
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => setLang((l) => (l === 'ja' ? 'en' : 'ja'))}
+              className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-mono text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              {lang.toUpperCase()}
+            </button>
+            <a
+              href={GENVAULT_CONFIG.githubReleasesUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-indigo-950/60 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t('nav.download')}</span>
+            </a>
+          </div>
+        </div>
+      </header>
+
+      {/* Hero + Above-the-Fold Interactive Sandbox */}
+      <section id="sandbox" className="relative overflow-hidden pt-10 pb-16 px-4 sm:px-6">
+        <div className="pointer-events-none absolute inset-x-0 -top-24 h-96 bg-gradient-to-b from-indigo-600/18 via-cyan-500/8 to-transparent blur-3xl" />
+
+        <div className="max-w-6xl mx-auto relative">
+          <div className="text-center max-w-3xl mx-auto mb-8">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-emerald-300 text-xs font-semibold mb-4">
+              <Lock className="w-3.5 h-3.5" />
+              {t('hero.badge')}
+            </div>
+            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
+              {t('hero.title1')}
+              <span className="bg-gradient-to-r from-indigo-400 via-cyan-300 to-emerald-300 bg-clip-text text-transparent">
+                {t('hero.title2')}
+              </span>
+            </h1>
+            <p className="mt-4 text-sm sm:text-base text-slate-400 leading-relaxed">
+              {t('hero.subtitle')}
+            </p>
+          </div>
+
+          {/* Interactive Browser Sandbox Card */}
+          <div className="rounded-2xl border border-white/[0.1] bg-[#0f1420]/95 shadow-2xl overflow-hidden">
+            {/* Dropzone Header */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                handleBrowserFiles(e.dataTransfer.files);
+              }}
+              className={`p-6 border-b border-white/[0.08] transition ${
+                dragOver ? 'bg-indigo-600/20 border-indigo-400' : 'bg-[#0c101a]'
+              }`}
+            >
+              <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5 text-center md:text-left">
+                  <div className="w-11 h-11 rounded-xl bg-indigo-500/20 border border-indigo-400/35 flex items-center justify-center shrink-0">
+                    <Upload className="w-5 h-5 text-indigo-300" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-slate-100">{t('sandbox.dropTitle')}</div>
+                    <div className="text-xs text-slate-400 mt-0.5">{t('sandbox.dropSub')}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".png,.webp,.jpg,.jpeg,.mp4,.mov,.json"
+                    onChange={(e) => handleBrowserFiles(e.target.files)}
+                    className="hidden"
+                  />
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-4 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-xs font-semibold text-white transition cursor-pointer"
+                  >
+                    {t('sandbox.pickFiles')}
+                  </button>
+                  <button
+                    onClick={handleLoadDemo}
+                    disabled={loadingDemo}
+                    className="px-4 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 hover:brightness-110 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg transition cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {loadingDemo ? t('sandbox.loadingDemo') : t('sandbox.loadDemo')}
+                  </button>
+                </div>
+              </div>
+
+              {/* Soft Per-Batch Overflow Banner (keeps first 3 processed, invites Desktop Free for bulk) */}
+              {overflowExtraCount > 0 && (
+                <div className="mt-4 rounded-xl bg-amber-500/12 border border-amber-400/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs space-y-0.5">
+                    <div className="font-bold text-amber-200">
+                      {t('sandbox.overflowTitle', { max: GENVAULT_CONFIG.webMaxFilesPerBatch })}
+                    </div>
+                    <div className="text-slate-300">
+                      {t('sandbox.overflowDesc', { extra: overflowExtraCount })}
+                    </div>
+                  </div>
+                  <a
+                    href={GENVAULT_CONFIG.microsoftStoreUrl || GENVAULT_CONFIG.githubReleasesUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {t('nav.download')}
+                  </a>
+                </div>
+              )}
+
+              {/* Loaded Files Strip */}
+              {files.length > 0 && (
+                <div className="mt-4 pt-4 border-t border-white/[0.07] flex flex-wrap items-center gap-2">
+                  {files.map((f) => {
+                    const isAct = activeFile?.id === f.id;
+                    const alerts = f.metadata.privacyFindings.length;
+                    return (
+                      <div
+                        key={f.id}
+                        onClick={() => {
+                          setActiveId(f.id);
+                          setCleanResult(null);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-2 cursor-pointer transition ${
+                          isAct
+                            ? 'bg-indigo-600/25 border-indigo-400 text-white'
+                            : 'bg-[#131a2a] border-white/[0.08] text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        <span className="font-mono text-[10px] uppercase text-indigo-300">
+                          {f.format}
+                        </span>
+                        <span className="truncate max-w-[180px] font-medium">{f.name}</span>
+                        {f.metadata.hasStealthMetadata && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[9px] font-bold">
+                            STEALTH
+                          </span>
+                        )}
+                        {alerts > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 text-[9px] font-bold">
+                            {alerts}
+                          </span>
+                        )}
+                        {f.objectUrl && (
+                          <span className="flex gap-1 ml-1">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCompareAId(f.id);
+                                setSandboxTab('diff');
+                              }}
+                              className={`px-1 rounded text-[9px] font-bold cursor-pointer ${
+                                compareAId === f.id
+                                  ? 'bg-indigo-500 text-white'
+                                  : 'bg-white/10 text-slate-300 hover:bg-indigo-500/50'
+                              }`}
+                            >
+                              A
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCompareBId(f.id);
+                                setSandboxTab('diff');
+                              }}
+                              className={`px-1 rounded text-[9px] font-bold cursor-pointer ${
+                                compareBId === f.id
+                                  ? 'bg-cyan-500 text-slate-950'
+                                  : 'bg-white/10 text-slate-300 hover:bg-cyan-500/50'
+                              }`}
+                            >
+                              B
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Sandbox Mode Tabs */}
+            <div className="px-6 py-2.5 bg-[#0e1320] border-b border-white/[0.07] flex items-center justify-between gap-3">
+              <div className="inline-flex rounded-lg bg-[#090c12] p-0.5 border border-white/[0.08]">
+                <button
+                  onClick={() => setSandboxTab('inspect')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                    sandboxTab === 'inspect'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {t('sandbox.tabInspect')}
+                </button>
+                <button
+                  onClick={() => setSandboxTab('diff')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                    sandboxTab === 'diff'
+                      ? 'bg-cyan-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <GitCompareArrows className="w-3.5 h-3.5" />
+                  {t('sandbox.tabDiff')}
+                </button>
+              </div>
+              <span className="text-[11px] font-mono text-emerald-300/80 hidden sm:inline">
+                0 bytes uploaded · WebAssembly / Native Browser APIs
+              </span>
+            </div>
+
+            {/* Sandbox Workspace Body */}
+            <div className="p-6">
+              {sandboxTab === 'inspect' ? (
+                activeFile ? (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    {/* Left Preview + Clean CTA */}
+                    <div className="lg:col-span-5 space-y-4">
+                      <div className="rounded-xl bg-[#070a10] border border-white/[0.08] aspect-square max-h-[360px] w-full flex items-center justify-center overflow-hidden relative">
+                        {activeFile.objectUrl ? (
+                          <img
+                            src={activeFile.objectUrl}
+                            alt={activeFile.name}
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center gap-2 text-indigo-300">
+                            <FileJson className="w-12 h-12 opacity-80" />
+                            <span className="text-xs font-mono">
+                              {activeFile.name} ({activeFile.metadata.comfyNodes?.length ?? 0} nodes)
+                            </span>
+                          </div>
+                        )}
+                        <div className="absolute top-2.5 left-2.5 flex gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-indigo-600/90 text-white text-[10px] font-bold uppercase">
+                            {activeFile.metadata.generator}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-black/75 text-slate-200 text-[10px] font-mono uppercase">
+                            {activeFile.format} · {fmtBytes(activeFile.sizeBytes)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          onClick={handleSanitizeDownload}
+                          className="py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg cursor-pointer transition"
+                        >
+                          <Download className="w-4 h-4" />
+                          {t('sandbox.cleanDownload')}
+                        </button>
+                        {activeFile.objectUrl && (
+                          <button
+                            onClick={handleSanitizeCopy}
+                            className="py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
+                          >
+                            <ClipboardCopy className="w-4 h-4" />
+                            {t('sandbox.cleanCopy')}
+                          </button>
+                        )}
+                      </div>
+
+                      {cleanResult && (
+                        <div className="rounded-xl bg-emerald-950/40 border border-emerald-500/45 p-3.5 text-xs space-y-1.5">
+                          <div className="font-bold text-emerald-300 flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4" />
+                            {t('sandbox.verifiedClean')}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-300">
+                            {cleanResult.outName} · {fmtBytes(cleanResult.bytesBefore)} →{' '}
+                            <span className="text-emerald-300">{fmtBytes(cleanResult.bytesAfter)}</span>
+                          </div>
+                          {cleanResult.strippedChunks.length > 0 && (
+                            <div className="font-mono text-[10px] text-slate-400">
+                              Stripped: {cleanResult.strippedChunks.join(', ')}
+                              {cleanResult.stealthRemoved ? ' (Stealth LSB Scrubbed)' : ''}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Right Privacy Audit + Parsed AI Metadata */}
+                    <div className="lg:col-span-7 space-y-4">
+                      {/* Privacy Box */}
+                      <div
+                        className={`rounded-xl p-4 border ${
+                          activeFile.metadata.privacyFindings.length > 0
+                            ? 'bg-rose-950/35 border-rose-500/45'
+                            : 'bg-emerald-950/25 border-emerald-500/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className="text-xs font-bold flex items-center gap-2 text-white">
+                            {activeFile.metadata.privacyFindings.length > 0 ? (
+                              <ShieldAlert className="w-4 h-4 text-rose-400" />
+                            ) : (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                            )}
+                            {activeFile.metadata.privacyFindings.length > 0
+                              ? t('sandbox.privacyFound', {
+                                  n: activeFile.metadata.privacyFindings.length,
+                                })
+                              : t('sandbox.privacyClean')}
+                          </span>
+                          {activeFile.metadata.hasStealthMetadata && (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10px] font-bold flex items-center gap-1">
+                              <EyeOff className="w-3 h-3" /> STEALTH PNG
+                            </span>
+                          )}
+                        </div>
+                        {activeFile.metadata.privacyFindings.length > 0 && (
+                          <div className="space-y-1.5 mt-2">
+                            {activeFile.metadata.privacyFindings.map((pf, idx) => (
+                              <div
+                                key={idx}
+                                className="px-2.5 py-1.5 rounded bg-black/45 border border-rose-500/25 text-[11px] font-mono flex items-start gap-2"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                                <span className="text-rose-300 uppercase shrink-0">[{pf.type}]</span>
+                                <span className="text-slate-100 break-all">{pf.match}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Positive Prompt */}
+                      {activeFile.metadata.positivePrompt && (
+                        <div>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                              Positive Prompt
+                            </span>
+                            <button
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(
+                                  activeFile.metadata.positivePrompt,
+                                );
+                                setCopiedPrompt(true);
+                                setTimeout(() => setCopiedPrompt(false), 1500);
+                              }}
+                              className="text-xs text-indigo-300 hover:text-indigo-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              {copiedPrompt ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" /> Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" /> Copy
+                                </>
+                              )}
+                            </button>
+                          </div>
+                          <div className="rounded-xl bg-[#090c12] border border-white/[0.08] p-3 text-xs font-mono text-slate-200 leading-relaxed max-h-32 overflow-y-auto">
+                            {activeFile.metadata.positivePrompt}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Models + LoRAs + Params */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {activeFile.metadata.models.length > 0 && (
+                          <div className="rounded-xl bg-[#131928] border border-white/[0.07] p-3">
+                            <div className="text-[10px] uppercase text-slate-500 font-semibold mb-1.5">
+                              Model / Checkpoint
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeFile.metadata.models.map((m) => (
+                                <span
+                                  key={m}
+                                  className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[11px] font-mono break-all"
+                                >
+                                  {m}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {activeFile.metadata.loras.length > 0 && (
+                          <div className="rounded-xl bg-[#131928] border border-white/[0.07] p-3">
+                            <div className="text-[10px] uppercase text-slate-500 font-semibold mb-1.5">
+                              LoRAs
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeFile.metadata.loras.map((l) => (
+                                <span
+                                  key={l.name}
+                                  className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 text-[11px] font-mono"
+                                >
+                                  {l.name}
+                                  {l.modelStrength !== undefined ? ` (${l.modelStrength})` : ''}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+                        {[
+                          ['Sampler', activeFile.metadata.sampler],
+                          ['Steps', activeFile.metadata.steps],
+                          ['CFG', activeFile.metadata.cfgScale],
+                          ['Seed', activeFile.metadata.seed],
+                        ]
+                          .filter(([, v]) => v !== undefined)
+                          .map(([k, v]) => (
+                            <div
+                              key={String(k)}
+                              className="rounded-lg bg-[#131928] border border-white/[0.06] px-3 py-2"
+                            >
+                              <div className="text-[10px] text-slate-500 font-sans">{k}</div>
+                              <div className="text-slate-100 truncate">{String(v)}</div>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-12 text-center">
+                    <p className="text-xs text-slate-400 mb-4">{t('sandbox.diffNeedTwo')}</p>
+                    <button
+                      onClick={handleLoadDemo}
+                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      {t('sandbox.loadDemo')}
+                    </button>
+                  </div>
+                )
+              ) : fileA && fileB && diffReport ? (
+                <div className="space-y-5">
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div className="inline-flex rounded-lg bg-[#090c12] p-0.5 border border-white/[0.08]">
+                      <button
+                        onClick={() => setDiffMode('side')}
+                        className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                          diffMode === 'side' ? 'bg-indigo-600 text-white' : 'text-slate-400'
+                        }`}
+                      >
+                        <Columns2 className="w-3.5 h-3.5" /> {t('sandbox.modeSide')}
+                      </button>
+                      <button
+                        onClick={() => setDiffMode('swipe')}
+                        className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                          diffMode === 'swipe' ? 'bg-cyan-600 text-white' : 'text-slate-400'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" /> {t('sandbox.modeSwipe')}
+                      </button>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/35 text-indigo-200 text-xs font-mono">
+                      {diffReport.totalDifferences} differences detected
+                    </span>
+                  </div>
+
+                  {/* Visual Compare */}
+                  <div className="rounded-xl overflow-hidden bg-[#070a10] border border-white/[0.08] h-80 relative">
+                    {diffMode === 'side' ? (
+                      <div className="grid grid-cols-2 h-full divide-x divide-white/[0.08]">
+                        {[
+                          { tag: 'A', f: fileA, cls: 'bg-indigo-600' },
+                          { tag: 'B', f: fileB, cls: 'bg-cyan-600' },
+                        ].map((p) => (
+                          <div key={p.tag} className="relative h-full flex items-center justify-center p-2">
+                            <span
+                              className={`absolute top-2.5 left-2.5 px-2 py-0.5 rounded text-[10px] font-bold text-white ${p.cls}`}
+                            >
+                              {p.tag}: {p.f.name}
+                            </span>
+                            {p.f.objectUrl && (
+                              <img
+                                src={p.f.objectUrl}
+                                alt={p.f.name}
+                                className="max-h-full max-w-full object-contain"
+                              />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="relative h-full w-full flex items-center justify-center">
+                        {fileB.objectUrl && (
+                          <img
+                            src={fileB.objectUrl}
+                            alt={fileB.name}
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        )}
+                        <div
+                          className="absolute inset-0 flex items-center justify-center pointer-events-none"
+                          style={{ clipPath: `inset(0 ${100 - swipePos}% 0 0)` }}
+                        >
+                          {fileA.objectUrl && (
+                            <img
+                              src={fileA.objectUrl}
+                              alt={fileA.name}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          )}
+                        </div>
+                        <div
+                          className="absolute top-0 bottom-0 w-0.5 bg-cyan-400 pointer-events-none"
+                          style={{ left: `${swipePos}%` }}
+                        />
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={swipePos}
+                          onChange={(e) => setSwipePos(Number(e.target.value))}
+                          className="absolute bottom-3 left-1/2 -translate-x-1/2 w-64 accent-cyan-400 cursor-ew-resize"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Prompt Token Diff */}
+                  <div className="rounded-xl bg-[#090c12] border border-white/[0.08] p-3.5 flex flex-wrap gap-1.5 font-mono text-xs">
+                    {diffReport.positiveTokens
+                      .filter((tok) => tok.status !== 'unchanged')
+                      .map((tok, i) => (
+                        <span
+                          key={i}
+                          className={`px-2 py-0.5 rounded border ${
+                            tok.status === 'added'
+                              ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
+                              : tok.status === 'removed'
+                                ? 'bg-rose-500/20 border-rose-500/40 text-rose-200 line-through'
+                                : 'bg-amber-500/20 border-amber-500/40 text-amber-200'
+                          }`}
+                        >
+                          {tok.status === 'added'
+                            ? `+ ${tok.token}`
+                            : tok.status === 'removed'
+                              ? `- ${tok.token}`
+                              : `~ ${tok.token} (${tok.weightA} → ${tok.weightB})`}
+                        </span>
+                      ))}
+                  </div>
+
+                  {/* Param + LoRA + ComfyUI Node Diff */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
+                    <div className="rounded-xl bg-[#131928] border border-white/[0.07] overflow-hidden">
+                      <div className="px-3 py-2 border-b border-white/[0.06] font-sans font-semibold text-slate-300">
+                        Parameter Changes
+                      </div>
+                      <div className="divide-y divide-white/[0.05]">
+                        {diffReport.paramRows
+                          .filter((r) => r.changed)
+                          .map((r) => (
+                            <div key={r.field} className="px-3 py-2 flex justify-between gap-2">
+                              <span className="text-slate-400">{r.field}</span>
+                              <span>
+                                <span className="text-rose-300">{r.valueA}</span> →{' '}
+                                <span className="text-amber-300 font-bold">{r.valueB}</span>
+                              </span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#131928] border border-white/[0.07] p-3 space-y-2">
+                      <div className="font-sans font-semibold text-slate-300">
+                        LoRA & ComfyUI Node Diffs
+                      </div>
+                      {diffReport.loraDiffs
+                        .filter((l) => l.status !== 'unchanged')
+                        .map((l) => (
+                          <div
+                            key={l.name}
+                            className="px-2.5 py-1.5 rounded bg-black/35 flex justify-between gap-2 text-amber-200"
+                          >
+                            <span className="truncate">{l.name}</span>
+                            <span className="shrink-0">
+                              {l.status === 'added'
+                                ? `+ ${l.strengthB}`
+                                : l.status === 'removed'
+                                  ? `- ${l.strengthA}`
+                                  : `${l.strengthA} → ${l.strengthB}`}
+                            </span>
+                          </div>
+                        ))}
+                      {diffReport.comfyNodeDiffs.slice(0, 3).map((nd) => (
+                        <div key={nd.nodeKey} className="text-[11px] text-indigo-300">
+                          {nd.nodeKey}: {nd.changes.map((c) => c.param).join(', ')}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-12 text-center">
+                  <p className="text-xs text-slate-400 mb-4">{t('sandbox.diffNeedTwo')}</p>
+                  <button
+                    onClick={handleLoadDemo}
+                    className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    {t('sandbox.loadDemo')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Unobtrusive AdSense Slot #1 (hidden automatically when ID is empty) */}
+      <AdSlot slotId={GENVAULT_CONFIG.adsenseSlotBelowSandbox} />
+
+      {/* Desktop App Showcase Section */}
+      <section id="desktop" className="py-16 px-4 sm:px-6 border-t border-white/[0.07] bg-[#0c101a]">
+        <div className="max-w-6xl mx-auto space-y-10">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+            <div className="max-w-2xl">
+              <div className="text-xs font-mono font-bold tracking-widest text-cyan-400 uppercase mb-2">
+                {t('desktop.eyebrow')}
+              </div>
+              <h2 className="text-2xl sm:text-4xl font-extrabold text-white leading-tight">
+                {t('desktop.title')}
+              </h2>
+              <p className="mt-3 text-sm text-slate-400 leading-relaxed">{t('desktop.subtitle')}</p>
+            </div>
+            <div className="flex flex-wrap gap-2.5 shrink-0">
+              {GENVAULT_CONFIG.microsoftStoreUrl && (
+                <a
+                  href={GENVAULT_CONFIG.microsoftStoreUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold inline-flex items-center gap-2 shadow-xl transition"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  {t('desktop.downloadStore')}
+                </a>
+              )}
+              <a
+                href={GENVAULT_CONFIG.githubReleasesUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold inline-flex items-center gap-2 shadow-xl shadow-indigo-950/60 shrink-0 transition"
+              >
+                <Download className="w-4 h-4" />
+                {t('desktop.downloadFree')}
+              </a>
+            </div>
+          </div>
+
+          {/* 3 Feature Pillars */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[
+              {
+                icon: HardDrive,
+                title: lang === 'ja' ? '複製ゼロ（インプレース管理）' : '100% In-Place (Zero SSD Bloat)',
+                desc:
+                  lang === 'ja'
+                    ? 'Eagleのようにライブラリへ複製しないためSSD容量消費ゼロ。ComfyUIのoutputフォルダをリアルタイム監視します。'
+                    : 'Never duplicates gigabytes of images into a separate library. Watches your ComfyUI/output folder live.',
+              },
+              {
+                icon: Layers,
+                title: lang === 'ja' ? '3モード重複＆連番スタック掃除' : '3-Mode Duplicate & Burst Cleanup',
+                desc:
+                  lang === 'ja'
+                    ? 'SHA-256完全一致・RGB色差ガード付きdHash・品質タグ除外Seed連番を分類。不要分は安全にWindowsゴミ箱へ。'
+                    : 'Separates SHA-256 exact duplicates, RGB-guarded visual similar shots, and seed bursts with safe Recycle Bin cleanup.',
+              },
+              {
+                icon: ShieldCheck,
+                title: lang === 'ja' ? '一括無劣化洗浄＆SNS即コピー' : 'Batch Lossless Sanitizer & SNS Copy',
+                desc:
+                  lang === 'ja'
+                    ? '原本には一切触れず、PNG/WebP/JPEG/MP4/JSONの機密＆ステルスPNGをフォルダごと無劣化洗浄。'
+                    : 'Leaves originals untouched while batch-stripping metadata, Stealth PNGs, and JSON paths with post-export verification.',
+              },
+            ].map((feat) => {
+              const Icon = feat.icon;
+              return (
+                <div
+                  key={feat.title}
+                  className="rounded-2xl bg-[#111726] border border-white/[0.08] p-5 space-y-2.5"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center">
+                    <Icon className="w-5 h-5 text-indigo-300" />
+                  </div>
+                  <h3 className="text-sm font-bold text-white">{feat.title}</h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">{feat.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Real Desktop Screenshots Gallery */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {[
+              {
+                src: '/assets/screen_1_library_ja.png',
+                caption:
+                  lang === 'ja'
+                    ? 'スタック統合ライブラリ ＋ リアルタイム機密・ステルスPNG警告'
+                    : 'Stacked In-Place Library + Instant Privacy & Stealth PNG Alerts',
+              },
+              {
+                src: '/assets/screen_2_duplicates_ja.png',
+                caption:
+                  lang === 'ja'
+                    ? '重複・連番グループ整理ビュー（理由・削減容量表示＋ベスト1枚残し）'
+                    : 'Horizontal Duplicates & Burst Organizer (Reclaimable Space + Keep Best)',
+              },
+              {
+                src: '/assets/screen_4_compare_diff_ja.png',
+                caption:
+                  lang === 'ja'
+                    ? 'A/B同期ズーム ＋ トーナメント選別フィルムストリップ ＋ ノード差分'
+                    : 'Sync-Zoom A/B + Tournament Filmstrip + Prompt, LoRA & ComfyUI Node Diff',
+              },
+              {
+                src: '/assets/screen_5_sanitizer_ja.png',
+                caption:
+                  lang === 'ja'
+                    ? '一括無劣化メタデータ洗浄＆検証済CLEANレポート'
+                    : 'Batch Lossless Privacy Sanitizer & Verified Clean Export Report',
+              },
+            ].map((shot) => (
+              <figure
+                key={shot.src}
+                className="rounded-2xl overflow-hidden border border-white/[0.1] bg-[#090c12] shadow-xl"
+              >
+                <img src={shot.src} alt={shot.caption} className="w-full h-auto block" loading="lazy" />
+                <figcaption className="px-4 py-2.5 text-xs text-slate-300 border-t border-white/[0.07]">
+                  {shot.caption}
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Educational SEO & Technical Guide Section (also fulfills AdSense high-value content standards) */}
+      <section id="guide" className="py-16 px-4 sm:px-6 border-t border-white/[0.07] bg-[#0a0e17]">
+        <div className="max-w-6xl mx-auto space-y-8">
+          <div className="max-w-3xl">
+            <div className="text-xs font-mono font-bold tracking-widest text-emerald-400 uppercase mb-2">
+              {t('guide.eyebrow')}
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white leading-tight">
+              {t('guide.title')}
+            </h2>
+            <p className="mt-2.5 text-sm text-slate-400 leading-relaxed">{t('guide.subtitle')}</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {(lang === 'ja'
+              ? [
+                  {
+                    tag: 'ComfyUI / A1111 / FLUX',
+                    title: 'PNG・JSON に自動で残る「本名パス」と「APIキー」',
+                    body: 'ComfyUI や Stable Diffusion WebUI で出力された PNG には、prompt / workflow チャンクとして全ノード設定が埋め込まれます。LoadImage ノードの絶対パス（C:\\Users\\本名\\Desktop\\...）や外部APIノードのトークン、ローカルIPアドレス、未公開クライアント案件のLoRA名がそのまま残り、SNSやBOOTHへアップロードすると第三者から数秒で読み取られてしまいます。GenVault はテキストチャンクを丸ごと再圧縮ゼロで除去し、JSON共有時はパスや機密文字列だけを自動匿名化します。',
+                  },
+                  {
+                    tag: 'NovelAI Stealth PNG',
+                    title: '普通のEXIF削除では消えない「ステルスPNG（LSB）」とは',
+                    body: 'NovelAI や一部拡張機能が出力する PNG 画像には、通常の tEXt チャンクだけでなく、ピクセルのアルファ値やRGB値の最下位ビット（LSB）に圧縮データを隠す「ステルスPNG」が埋め込まれることがあります。標準的なメタデータ削除ツールではピクセル本体を触らないためステルス情報が丸残りします。GenVault はブラウザ版・Desktop版ともに列優先ビット展開でステルスPNGを自動検出し、視覚的な劣化を起こさずに最下位ビットを完全スクラブした上で再解析（VERIFIED CLEAN）まで自動確認します。',
+                  },
+                  {
+                    tag: 'Wan2.1 / VHS MP4 & 大量整理',
+                    title: 'AI動画の無劣化洗浄と「数万枚フォルダ」の正しい管理術',
+                    body: 'VideoHelperSuite（VHS）や Wan2.1 で出力した MP4 動画にも、ISO BMFF の udta / meta ボックス内に ComfyUI ワークフローが記録されています。通常の再エンコードを行うと画質劣化や処理時間が発生しますが、GenVault はチャンク長を保ったままゼロ埋め free ボックスへ書き換えるため、1秒未満かつ完全無劣化で洗浄できます。さらに Desktop 版ではファイルを別フォルダへ複製しないインプレース管理のため、5万枚・10万枚のフォルダでもSSD容量を圧迫せず、重複・Seed連写の整理まで完結します。',
+                  },
+                ]
+              : [
+                  {
+                    tag: 'ComfyUI / A1111 / FLUX',
+                    title: 'Why AI PNGs & Workflows Leak Local Paths and API Keys',
+                    body: 'ComfyUI and Stable Diffusion WebUI embed entire node graphs inside PNG tEXt/iTXt chunks or exported workflow JSON files. Absolute paths like C:\\Users\\RealName\\..., external API tokens, LAN IP addresses, and private LoRA filenames frequently remain attached. GenVault drops metadata chunks bit-exactly without re-encoding pixels, and redacts sensitive paths and keys when sharing ComfyUI JSON graphs.',
+                  },
+                  {
+                    tag: 'NovelAI Stealth PNG',
+                    title: 'Why Standard EXIF Cleaners Miss Stealth PNG (Pixel LSB)',
+                    body: 'NovelAI and Stealth PNG extensions hide gzip-compressed generation metadata inside the least significant bits (LSBs) of pixel alpha or RGB channels. Conventional metadata strippers only remove header chunks, leaving pixel-embedded prompts intact. Both GenVault Web and Desktop decode column-major LSB bitstreams directly, scrub hidden bits without visible quality loss, and re-parse the output to confirm VERIFIED CLEAN.',
+                  },
+                  {
+                    tag: 'Wan2.1 / VHS MP4 & Scale',
+                    title: 'Lossless AI Video Sanitization & Managing 50,000+ Outputs',
+                    body: 'VideoHelperSuite (VHS) and Wan2.1 MP4 outputs store full ComfyUI JSON inside ISO BMFF udta/meta containers. Instead of slow, lossy FFmpeg re-encoding, GenVault overwrites metadata boxes in-place with equal-length zeroed free boxes, preserving stco/co64 offsets losslessly. For massive local folders, GenVault Desktop indexes in-place with zero SSD duplication and flags exact duplicates and seed bursts automatically.',
+                  },
+                ]
+            ).map((article) => (
+              <article
+                key={article.title}
+                className="rounded-2xl bg-[#101522] border border-white/[0.08] p-5 space-y-2.5 flex flex-col"
+              >
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-indigo-300">
+                  {article.tag}
+                </span>
+                <h3 className="text-sm font-bold text-white leading-snug">{article.title}</h3>
+                <p className="text-xs text-slate-400 leading-relaxed flex-1">{article.body}</p>
+              </article>
+            ))}
+          </div>
+
+          {/* FAQ + Blog Cross-link */}
+          <div className="rounded-2xl bg-[#101522] border border-white/[0.08] p-6 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+            {(lang === 'ja'
+              ? [
+                  {
+                    q: 'Q. このWebページにドロップした画像はサーバーに送信されますか？',
+                    a: 'いいえ、1バイトも送信されません。PNG/WebP/JPEG/MP4/JSON のバイナリ解析からステルスPNG除去・ダウンロード生成まですべてブラウザのローカルメモリ内で完結します（オフラインでも動作します）。',
+                  },
+                  {
+                    q: 'Q. Desktop無料版は本当に枚数制限なしですか？',
+                    a: 'はい。5万枚・10万枚の ComfyUI / SD 出力フォルダでも、読み込み・検索・重複/連写の検出・1グループ単位の整理・1枚ずつの洗浄はずっと無料です。まずはご自身の本番フォルダで爆速動作を体感してください。',
+                  },
+                  {
+                    q: 'Q. Pro版（$10 買い切り）で増える機能は何ですか？',
+                    a: '「全重複グループの1クリック一括自動クリーン」「複数枚・フォルダ丸ごとの一括無劣化洗浄」「A/Bスワイプ比較＆ノード自動差分」「カスタムNGワード辞書」など、手作業の時間を一気に短縮する自動化機能がすべて解放されます。',
+                  },
+                  {
+                    q: 'Q. ローカルAI環境やGPU・SSD選びの記事はありますか？',
+                    a: '運営ブログ itatail.com にて、技術記事や環境構築ノウハウも発信しています。ぜひあわせてご覧ください。',
+                  },
+                ]
+              : [
+                  {
+                    q: 'Q. Are images dropped in the Web Sandbox uploaded anywhere?',
+                    a: 'Never — 0 bytes are uploaded. All binary parsing, Stealth PNG LSB scrubbing, A/B diffing, and clean copy generation execute 100% inside your browser memory.',
+                  },
+                  {
+                    q: 'Q. Is Desktop Free Edition really unlimited in library size?',
+                    a: 'Yes. Open 50,000+ or 100,000+ file folders for free with full search, duplicate/burst detection, single-group cleanup, and single-file lossless cleaning so you can verify real-world speed first.',
+                  },
+                  {
+                    q: 'Q. What does the $10 one-time Pro Lifetime license unlock?',
+                    a: '1-click Auto-Clean across all duplicate groups, batch folder lossless sanitization, A/B Swipe Curtain + automatic Prompt/LoRA/Node Diff, and custom privacy redaction keywords — valid on up to 2 PCs.',
+                  },
+                  {
+                    q: 'Q. Where can I follow updates or read dev notes?',
+                    a: 'Check GitHub Releases for changelogs and visit itatail.com for technical notes and local AI workflow tips.',
+                  },
+                ]
+            ).map((faq) => (
+              <div key={faq.q} className="space-y-1.5">
+                <div className="font-bold text-slate-100">{faq.q}</div>
+                <p className="text-slate-400 leading-relaxed">{faq.a}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Unobtrusive AdSense Slot #2 (hidden automatically when ID is empty) */}
+      <AdSlot slotId={GENVAULT_CONFIG.adsenseSlotBelowGuide} />
+
+      {/* Pricing Section */}
+      <section id="pricing" className="py-16 px-4 sm:px-6 border-t border-white/[0.07]">
+        <div className="max-w-4xl mx-auto">
+          <div className="text-center mb-10">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white">{t('pricing.title')}</h2>
+            <p className="mt-2 text-sm text-slate-400">{t('pricing.subtitle')}</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Free Card */}
+            <div className="rounded-2xl bg-[#101522] border border-white/[0.09] p-6 flex flex-col justify-between">
+              <div>
+                <div className="text-sm font-bold text-slate-200">{t('pricing.freeName')}</div>
+                <div className="mt-2 text-4xl font-extrabold text-white font-mono">
+                  {t('pricing.freePrice')}
+                </div>
+                <div className="text-xs text-slate-400 mt-1">{t('pricing.freeSub')}</div>
+                <ul className="mt-6 space-y-2.5 text-xs text-slate-300">
+                  {[
+                    lang === 'ja'
+                      ? 'Web版：回数無制限・1回3枚まで無料診断＆洗浄＋A/B差分'
+                      : 'Web Sandbox: Unlimited repeats (up to 3 files/drop) & A/B diff',
+                    lang === 'ja'
+                      ? 'Desktop版：ファイル数無制限（5万〜10万枚でもずっと無料）'
+                      : 'Desktop App: Unlimited library size (50,000+ files free forever)',
+                    lang === 'ja'
+                      ? '3モード重複・連番の自動検出＆1グループ単位のベスト残し掃除'
+                      : 'All 3 Duplicate/Burst views + single-group Keep-Best cleanup',
+                    lang === 'ja'
+                      ? 'Space拡大ルーペ・MP4再生・1枚ずつの洗浄＆SNS即コピー'
+                      : 'Space Loupe, MP4 playback, single-file clean & SNS clipboard copy',
+                    lang === 'ja'
+                      ? '16ファイルのマルチ形式デモライブラリ同梱'
+                      : '16-file multi-format demo library included',
+                  ].map((item) => (
+                    <li key={item} className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <a
+                href={GENVAULT_CONFIG.microsoftStoreUrl || GENVAULT_CONFIG.githubReleasesUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-8 w-full py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-white text-xs font-bold flex items-center justify-center gap-2 transition"
+              >
+                <Download className="w-4 h-4" />
+                {t('nav.download')}
+              </a>
+            </div>
+
+            {/* Pro Card */}
+            <div className="rounded-2xl bg-gradient-to-b from-indigo-950/60 to-[#101522] border-2 border-indigo-400/55 p-6 flex flex-col justify-between shadow-2xl shadow-indigo-950/40 relative">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
+                    <Crown className="w-4 h-4" /> {t('pricing.proName')}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[10px] font-bold">
+                    $10 ONE-TIME
+                  </span>
+                </div>
+                <div className="mt-2 text-4xl font-extrabold text-white font-mono">
+                  {t('pricing.proPrice')}
+                </div>
+                <div className="text-xs text-indigo-200/80 mt-1">{t('pricing.proSub')}</div>
+                <ul className="mt-6 space-y-2.5 text-xs text-slate-200">
+                  {[
+                    lang === 'ja'
+                      ? '全重複・連番グループを「1クリックで一括自動クリーン」'
+                      : '1-Click Auto-Clean Across All Duplicate & Burst Groups',
+                    lang === 'ja'
+                      ? '複数枚・フォルダ丸ごとの「一括無劣化メタデータ洗浄」'
+                      : 'Batch Lossless Folder Sanitizer & Verified Clean Export',
+                    lang === 'ja'
+                      ? 'A/Bスワイプ比較 ＋ プロンプト / LoRA / ノード自動Diff'
+                      : 'A/B Swipe Curtain + Auto Prompt, LoRA & ComfyUI Node Diff',
+                    lang === 'ja'
+                      ? 'カスタムNGワード辞書（本名・クライアント案件名を自動マスク）'
+                      : 'Custom Redaction Keyword Dictionary (real names / private LoRAs)',
+                    lang === 'ja'
+                      ? '最大2台PC認証（Polar.sh）＋ 14日間オフライン猶予・移行解除OK'
+                      : 'Up to 2 PCs via Polar.sh + 14-day offline grace & easy transfer',
+                  ].map((item) => (
+                    <li key={item} className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="mt-8 space-y-2.5">
+                <a
+                  href={GENVAULT_CONFIG.polarCheckoutUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:brightness-110 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-2 shadow-lg transition"
+                >
+                  {t('pricing.buyPro')}
+                  <ArrowRight className="w-4 h-4" />
+                </a>
+                <p className="text-[10px] text-slate-400 leading-relaxed">{t('pricing.polarNote')}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Footer */}
+      <footer className="mt-auto border-t border-white/[0.07] py-8 px-4 sm:px-6 text-xs text-slate-500">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-bold text-slate-300">GenVault</span>
+            <span>·</span>
+            <a
+              href={GENVAULT_CONFIG.blogUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-slate-300"
+            >
+              itatail.com
+            </a>
+            <span>·</span>
+            <button
+              onClick={() => setLegalModal('privacy')}
+              className="hover:text-slate-300 cursor-pointer"
+            >
+              {t('footer.privacy')}
+            </button>
+            <span>·</span>
+            <button
+              onClick={() => setLegalModal('terms')}
+              className="hover:text-slate-300 cursor-pointer"
+            >
+              {t('footer.terms')}
+            </button>
+          </div>
+          <div>100% Local Processing · Zero Image Uploads · Windows 10/11 (64-bit)</div>
+        </div>
+      </footer>
+
+      {/* Privacy Policy / Terms Modal (AdSense & User Transparency Compliance) */}
+      {legalModal && (
+        <div
+          onClick={() => setLegalModal(null)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#111622] border border-white/[0.12] rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl max-h-[85vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <h3 className="text-sm font-bold text-white">
+                {legalModal === 'privacy' ? t('footer.privacy') : t('footer.terms')}
+              </h3>
+              <button
+                onClick={() => setLegalModal(null)}
+                className="p-1 rounded-lg hover:bg-white/10 text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {legalModal === 'privacy' ? (
+              <div className="text-xs text-slate-300 space-y-3 leading-relaxed">
+                <p>
+                  {lang === 'ja'
+                    ? '1. ローカル完結処理：GenVault Web（genvault.itatail.com）および GenVault Desktop に読み込んだ画像・動画・JSONファイルやプロンプトは、すべてお使いの端末（ブラウザメモリまたはローカルPC）内のみで処理され、外部サーバーへ一切送信・保存されません。'
+                    : '1. 100% Local Processing: Images, videos, JSON workflows, and prompts inspected or sanitized in GenVault Web and GenVault Desktop are processed strictly on your device and are never uploaded to any server.'}
+                </p>
+                <p>
+                  {lang === 'ja'
+                    ? '2. 広告配信について：当サイトでは運営維持のため Google AdSense 等の第三者配信広告サービスを利用する場合があります。広告配信事業者はユーザーの興味に応じた広告を表示するため Cookie を使用することがあります。Google の広告における Cookie の利用管理は Google 広告設定より変更できます。'
+                    : '2. Advertising & Cookies: This site may display third-party ads (such as Google AdSense) to sustain free hosting. Ad providers may use cookies to serve relevant ads; you can manage preferences in Google Ad Settings.'}
+                </p>
+                <p>
+                  {lang === 'ja'
+                    ? '3. ライセンス認証通信：Desktop Pro 版のライセンスキー認証時のみ、Polar.sh の公式ライセンスAPIへライセンスキーおよび匿名ハッシュ化された端末ラベルを送信します。画像データやフォルダ情報は送信されません。'
+                    : '3. License Activation: Only when activating a Pro Desktop key does the app send the license key and an anonymized device hash to Polar.sh API. No files or prompts are ever transmitted.'}
+                </p>
+              </div>
+            ) : (
+              <div className="text-xs text-slate-300 space-y-3 leading-relaxed">
+                <p>
+                  {lang === 'ja'
+                    ? '1. 免責事項：GenVault はメタデータ洗浄後の再解析チェック（VERIFIED CLEAN）および原本を改変しない別ファイル出力を採用していますが、公開前の最終確認はユーザーご自身の責任にて行ってください。本ツールの利用により生じた損害について開発者は一切の責任を負いません。'
+                    : '1. Disclaimer: While GenVault performs post-export verification and never overwrites original files, you are responsible for verifying files before public distribution. The software is provided "as is" without warranty.'}
+                </p>
+                <p>
+                  {lang === 'ja'
+                    ? '2. ライセンス条件：GenVault Pro ライセンス（買い切り）は、購入者本人が使用する最大2台のPCで利用できます。ライセンスキーの第三者への共有・再配布・転売は禁止されており、違反が確認された場合はキーを無効化する場合があります。'
+                    : '2. License Terms: Each GenVault Pro lifetime key covers up to 2 PCs owned by the purchaser. Public sharing or resale of license keys is prohibited and may result in key revocation.'}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Floating Toast */}
+      {toast && (
+        <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl bg-emerald-950/95 border border-emerald-400/50 text-emerald-100 text-xs font-semibold shadow-2xl flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+};

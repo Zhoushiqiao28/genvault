@@ -1,0 +1,40 @@
+/**
+ * Central distribution, monetization & licensing configuration for GenVault.
+ * Browser-safe (zero Node imports) — shared by both Desktop Electron & Web App.
+ *
+ * When your Polar.sh product, GitHub Releases, Microsoft Store listing, or
+ * Google AdSense unit is ready, paste the public IDs/URLs here and rebuild.
+ */
+export const GENVAULT_CONFIG = {
+  appVersion: '1.3.0',
+  webAppUrl: 'https://genvault.itatail.com',
+  blogUrl: 'https://itatail.com',
+  githubRepoUrl: 'https://github.com/Zhoushiqiao28/genvault',
+  githubReleasesUrl: 'https://github.com/Zhoushiqiao28/genvault/releases/latest',
+  /** Optional: Fill once approved on Microsoft Store for zero-SmartScreen MSIX download */
+  microsoftStoreUrl: '',
+
+  /** Pro Lifetime Pricing ($10 one-time / ~¥1,500) */
+  proPriceUsd: 10,
+  proPriceJpy: 1500,
+
+  /**
+   * Polar.sh Merchant of Record & Device-Limited License Key API (Public IDs — safe in client)
+   * Leave empty while running in Free Launch / Waitlist mode; fill both to enable live checkout & activation.
+   */
+  polarOrganizationId: '',
+  polarBenefitId: '',
+  polarCheckoutUrl: 'https://genvault.itatail.com/#pricing',
+
+  /** Web Sandbox repeat-friendly per-batch limit (unlimited sessions, 3 files per drop) */
+  webMaxFilesPerBatch: 3,
+
+  /** Optional Google AdSense settings for genvault.itatail.com (hidden cleanly when empty) */
+  adsenseClientId: '', // e.g. 'ca-pub-xxxxxxxxxxxxxxxx'
+  adsenseSlotBelowSandbox: '',
+  adsenseSlotBelowGuide: '',
+
+  /** Offline resilience & periodic revocation checks */
+  offlineGraceDays: 14,
+  revalidateIntervalHours: 24,
+} as const;
