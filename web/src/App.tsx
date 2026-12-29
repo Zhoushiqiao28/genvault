@@ -470,19 +470,19 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#090c12] text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#0a0d13] text-slate-100 flex flex-col">
       {/* Sticky Navbar */}
-      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090c12]/88 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#0a0d13]/92 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <a href="#" className="flex items-center gap-2.5">
-            <img src="/assets/icon.png" alt="GenVault" className="w-8 h-8 rounded-lg shadow" />
+            <img src="/assets/icon.png" alt="GenVault" className="w-8 h-8 rounded-lg shadow-sm" />
             <span className="font-extrabold tracking-tight text-base text-white">GenVault</span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 border border-white/[0.1]">
               v1.4
             </span>
           </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300">
+          <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-400">
             <a href="#sandbox" className="hover:text-white transition">
               {t('nav.sandbox')}
             </a>
@@ -504,10 +504,10 @@ export const App: React.FC = () => {
             </a>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <button
               onClick={() => setLang((l) => (l === 'ja' ? 'en' : 'ja'))}
-              className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-mono text-slate-200 flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-mono text-slate-200 flex items-center gap-1.5 cursor-pointer transition"
             >
               <Globe className="w-3.5 h-3.5" />
               {lang.toUpperCase()}
@@ -516,7 +516,7 @@ export const App: React.FC = () => {
               href={GENVAULT_CONFIG.githubReleasesUrl}
               target="_blank"
               rel="noreferrer"
-              className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-indigo-950/60 transition"
+              className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-slate-200 text-slate-950 text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{t('nav.download')}</span>
@@ -526,43 +526,84 @@ export const App: React.FC = () => {
       </header>
 
       {/* Hero + Above-the-Fold Interactive Sandbox */}
-      <section id="sandbox" className="relative overflow-hidden pt-10 pb-16 px-4 sm:px-6">
-        <div className="pointer-events-none absolute inset-x-0 -top-24 h-96 bg-gradient-to-b from-indigo-600/18 via-cyan-500/8 to-transparent blur-3xl" />
+      <section id="sandbox" className="relative overflow-hidden pt-6 pb-14 px-4 sm:px-6">
+        <div className="pointer-events-none absolute inset-x-0 -top-20 h-64 bg-gradient-to-b from-slate-700/12 via-emerald-500/[0.04] to-transparent blur-2xl" />
 
         <div className="max-w-6xl mx-auto relative">
-          <div className="text-center max-w-3xl mx-auto mb-8">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-emerald-300 text-xs font-semibold mb-4">
-              <Lock className="w-3.5 h-3.5" />
+          <div className="text-center max-w-3xl mx-auto mb-5">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/30 text-emerald-300 text-[11px] font-semibold mb-3">
+              <Lock className="w-3 h-3" />
               {t('hero.badge')}
             </div>
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
+            <h1 className="text-2xl sm:text-[34px] font-extrabold tracking-tight text-white leading-[1.22] text-balance">
               {t('hero.title1')}
-              <span className="bg-gradient-to-r from-indigo-400 via-cyan-300 to-emerald-300 bg-clip-text text-transparent">
+              <span className="text-emerald-300">
                 {t('hero.title2')}
               </span>
             </h1>
-            <p className="mt-4 text-sm sm:text-base text-slate-400 leading-relaxed">
+            <p className="mt-2.5 text-xs sm:text-sm text-slate-400 leading-relaxed max-w-2xl mx-auto">
               {t('hero.subtitle')}
             </p>
           </div>
 
-          {/* 3-Step Plain-Language How-It-Works Strip */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6">
+          {/* Compact 3-Step Horizontal Flow Strip */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mb-4">
             {[
-              { title: t('steps.1title'), desc: t('steps.1desc'), accent: 'border-indigo-500/30 bg-indigo-950/20' },
-              { title: t('steps.2title'), desc: t('steps.2desc'), accent: 'border-rose-500/30 bg-rose-950/20' },
-              { title: t('steps.3title'), desc: t('steps.3desc'), accent: 'border-emerald-500/30 bg-emerald-950/20' },
+              { step: '01', title: t('steps.1title'), desc: t('steps.1desc'), dot: 'bg-slate-200 text-slate-950' },
+              { step: '02', title: t('steps.2title'), desc: t('steps.2desc'), dot: 'bg-rose-400 text-slate-950' },
+              { step: '03', title: t('steps.3title'), desc: t('steps.3desc'), dot: 'bg-emerald-400 text-slate-950' },
             ].map((st) => (
-              <div key={st.title} className={`rounded-xl border px-4 py-3 ${st.accent}`}>
-                <div className="text-xs font-bold text-white">{st.title}</div>
-                <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">{st.desc}</p>
+              <div
+                key={st.step}
+                className="rounded-xl border border-white/[0.08] bg-[#10141e]/90 px-3.5 py-2.5 flex items-start gap-2.5"
+              >
+                <span className={`w-5 h-5 rounded-md text-[10px] font-mono font-extrabold flex items-center justify-center shrink-0 mt-0.5 ${st.dot}`}>
+                  {st.step}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-100 leading-snug">{st.title}</div>
+                  <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">{st.desc}</p>
+                </div>
               </div>
             ))}
           </div>
 
           {/* Interactive Browser Sandbox Card */}
-          <div className="rounded-2xl border border-white/[0.1] bg-[#0f1420]/95 shadow-2xl overflow-hidden">
-            {/* Dropzone Header */}
+          <div className="rounded-2xl border border-white/[0.1] bg-[#0f131d] shadow-2xl overflow-hidden">
+            {/* Top Mode Switch + Local Security Status Bar */}
+            <div className="px-4 sm:px-5 py-2.5 bg-[#0c1018] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
+              <div className="inline-flex rounded-lg bg-[#080b10] p-0.5 border border-white/[0.08]">
+                <button
+                  onClick={() => setSandboxTab('inspect')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                    sandboxTab === 'inspect'
+                      ? 'bg-slate-100 text-slate-950 shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {t('sandbox.tabInspect')}
+                </button>
+                <button
+                  onClick={() => setSandboxTab('diff')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                    sandboxTab === 'diff'
+                      ? 'bg-slate-100 text-slate-950 shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <GitCompareArrows className="w-3.5 h-3.5" />
+                  {t('sandbox.tabDiff')}
+                </button>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] font-mono text-emerald-300/90">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
+                <span className="hidden sm:inline">0 bytes uploaded · 100% Browser Local</span>
+                <span className="sm:hidden">Local · 0B Upload</span>
+              </div>
+            </div>
+
+            {/* Compact Dropzone + File Tabs + Batch Toolbar */}
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -574,22 +615,22 @@ export const App: React.FC = () => {
                 setDragOver(false);
                 handleBrowserFiles(e.dataTransfer.files);
               }}
-              className={`p-6 border-b border-white/[0.08] transition ${
-                dragOver ? 'bg-indigo-600/20 border-indigo-400' : 'bg-[#0c101a]'
+              className={`px-4 sm:px-5 py-3.5 border-b border-white/[0.08] transition space-y-3 ${
+                dragOver ? 'bg-indigo-500/15 border-indigo-400' : 'bg-[#0b0f17]'
               }`}
             >
-              <div className="flex flex-col md:flex-row items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5 text-center md:text-left">
-                  <div className="w-11 h-11 rounded-xl bg-indigo-500/20 border border-indigo-400/35 flex items-center justify-center shrink-0">
-                    <Upload className="w-5 h-5 text-indigo-300" />
+              <div className="flex flex-col md:flex-row items-center justify-between gap-3">
+                <div className="flex items-center gap-3 text-center md:text-left">
+                  <div className="w-9 h-9 rounded-lg bg-white/[0.06] border border-white/[0.1] flex items-center justify-center shrink-0">
+                    <Upload className="w-4 h-4 text-slate-200" />
                   </div>
                   <div>
-                    <div className="text-sm font-bold text-slate-100">{t('sandbox.dropTitle')}</div>
-                    <div className="text-xs text-slate-400 mt-0.5">{t('sandbox.dropSub')}</div>
+                    <div className="text-xs sm:text-sm font-bold text-slate-100">{t('sandbox.dropTitle')}</div>
+                    <div className="text-[11px] text-slate-400">{t('sandbox.dropSub')}</div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -600,14 +641,18 @@ export const App: React.FC = () => {
                   />
                   <button
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-4 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-xs font-semibold text-white transition cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-xs font-semibold text-white transition cursor-pointer"
                   >
                     {t('sandbox.pickFiles')}
                   </button>
                   <button
                     onClick={handleLoadDemo}
                     disabled={loadingDemo}
-                    className="px-4 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 hover:brightness-110 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg transition cursor-pointer"
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                      isDemoSession
+                        ? 'bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-slate-300'
+                        : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow'
+                    }`}
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     {loadingDemo ? t('sandbox.loadingDemo') : t('sandbox.loadDemo')}
@@ -615,17 +660,9 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              {/* Demo Preview Banner */}
-              {isDemoSession && files.length > 0 && (
-                <div className="mt-4 rounded-xl bg-indigo-500/12 border border-indigo-400/35 px-3.5 py-2 text-xs text-indigo-100 flex items-center gap-2">
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                  <span>{t('sandbox.demoBanner')}</span>
-                </div>
-              )}
-
-              {/* Soft Per-Batch Overflow Banner (keeps first 3 processed, invites Desktop Free for bulk) */}
+              {/* Soft Per-Batch Overflow Banner */}
               {overflowExtraCount > 0 && (
-                <div className="mt-4 rounded-xl bg-amber-500/12 border border-amber-400/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="rounded-xl bg-amber-500/12 border border-amber-400/40 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="text-xs space-y-0.5">
                     <div className="font-bold text-amber-200">
                       {t('sandbox.overflowTitle', { max: GENVAULT_CONFIG.webMaxFilesPerBatch })}
@@ -638,7 +675,7 @@ export const App: React.FC = () => {
                     href={GENVAULT_CONFIG.microsoftStoreUrl || GENVAULT_CONFIG.githubReleasesUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition"
+                    className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition"
                   >
                     <Download className="w-3.5 h-3.5" />
                     {t('nav.download')}
@@ -646,10 +683,15 @@ export const App: React.FC = () => {
                 </div>
               )}
 
-              {/* Loaded Files Strip + Free Batch Clean All + Free Custom Keyword Check */}
+              {/* Loaded Files Strip + Inline Custom NG Word + Batch Clean All */}
               {files.length > 0 && (
-                <div className="mt-4 pt-4 border-t border-white/[0.07] space-y-3">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="pt-2.5 border-t border-white/[0.07] space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isDemoSession && (
+                      <span className="px-2 py-1 rounded-md bg-emerald-500/12 border border-emerald-400/30 text-emerald-300 text-[10px] font-mono font-bold tracking-wide mr-0.5">
+                        LIVE DEMO
+                      </span>
+                    )}
                     {files.map((f) => {
                       const isAct = activeFile?.id === f.id;
                       const alerts = f.metadata.privacyFindings.length;
@@ -661,20 +703,20 @@ export const App: React.FC = () => {
                             setActiveId(f.id);
                             setCleanResult(null);
                           }}
-                          className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-2 cursor-pointer transition ${
+                          className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 cursor-pointer transition ${
                             isAct
-                              ? 'bg-indigo-600/30 border-indigo-400 text-white shadow-md shadow-indigo-950/50'
-                              : 'bg-[#131a2a] border-white/[0.08] text-slate-300 hover:border-white/25'
+                              ? 'bg-white/[0.12] border-white/35 text-white shadow-sm'
+                              : 'bg-[#121722] border-white/[0.08] text-slate-300 hover:border-white/25'
                           }`}
                         >
-                          <span className="font-mono text-[10px] uppercase text-indigo-300">
+                          <span className="font-mono text-[10px] uppercase text-slate-400">
                             {f.format}
                           </span>
-                          <span className="truncate max-w-[200px] font-semibold">
+                          <span className="truncate max-w-[190px] font-semibold">
                             {demoMeta ? demoMeta.shortLabel : f.name}
                           </span>
                           {f.metadata.hasStealthMetadata && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[9px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">
                               STEALTH
                             </span>
                           )}
@@ -684,7 +726,7 @@ export const App: React.FC = () => {
                             </span>
                           )}
                           {f.objectUrl && (f.format === 'png' || f.format === 'webp' || f.format === 'jpeg') && (
-                            <span className="flex gap-1 ml-1">
+                            <span className="flex gap-1 ml-0.5">
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -720,8 +762,8 @@ export const App: React.FC = () => {
                     })}
                   </div>
 
-                  {/* Free Custom Keyword Check + Free 1-Click Batch Clean All (up to 10 files) */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+                  {/* Compact Utility Row: Custom NG Keyword Check + Free 1-Click Batch Clean All */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -734,11 +776,11 @@ export const App: React.FC = () => {
                         value={customKwInput}
                         onChange={(e) => setCustomKwInput(e.target.value)}
                         placeholder={t('sandbox.customKwPlaceholder')}
-                        className="flex-1 bg-[#090c12] border border-white/[0.1] focus:border-indigo-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                        className="flex-1 bg-[#080b10] border border-white/[0.1] focus:border-slate-400 rounded-lg px-2.5 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
                       />
                       <button
                         type="submit"
-                        className="px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-slate-200 cursor-pointer shrink-0"
+                        className="px-2.5 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] text-xs font-semibold text-slate-200 cursor-pointer shrink-0 transition"
                       >
                         {t('sandbox.customKwApply')}
                       </button>
@@ -748,7 +790,7 @@ export const App: React.FC = () => {
                       <button
                         onClick={handleBatchCleanAll}
                         disabled={batchBusy}
-                        className="px-3.5 py-1.5 rounded-lg bg-emerald-500/18 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition"
+                        className="px-3 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition"
                       >
                         <Download className="w-3.5 h-3.5" />
                         {batchBusy ? '...' : t('sandbox.batchCleanAll', { n: files.length })}
@@ -759,39 +801,8 @@ export const App: React.FC = () => {
               )}
             </div>
 
-            {/* Sandbox Mode Tabs */}
-            <div className="px-6 py-2.5 bg-[#0e1320] border-b border-white/[0.07] flex items-center justify-between gap-3">
-              <div className="inline-flex rounded-lg bg-[#090c12] p-0.5 border border-white/[0.08]">
-                <button
-                  onClick={() => setSandboxTab('inspect')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
-                    sandboxTab === 'inspect'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  {t('sandbox.tabInspect')}
-                </button>
-                <button
-                  onClick={() => setSandboxTab('diff')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
-                    sandboxTab === 'diff'
-                      ? 'bg-cyan-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <GitCompareArrows className="w-3.5 h-3.5" />
-                  {t('sandbox.tabDiff')}
-                </button>
-              </div>
-              <span className="text-[11px] font-mono text-emerald-300/80 hidden sm:inline">
-                0 bytes uploaded · WebAssembly / Native Browser APIs
-              </span>
-            </div>
-
             {/* Sandbox Workspace Body */}
-            <div className="p-6">
+            <div className="p-4 sm:p-5">
               {sandboxTab === 'inspect' ? (
                 activeFile ? (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -843,8 +854,8 @@ export const App: React.FC = () => {
                       </div>
 
                       {isDemoSession && getDemoInfo(activeFile.name, lang) && (
-                        <div className="rounded-xl bg-indigo-950/35 border border-indigo-400/35 px-3.5 py-2.5 text-xs text-indigo-100 leading-relaxed">
-                          <span className="font-bold text-cyan-300 mr-1.5">
+                        <div className="rounded-xl bg-[#131824] border border-white/[0.09] px-3.5 py-2.5 text-xs text-slate-300 leading-relaxed">
+                          <span className="font-bold text-white mr-1.5">
                             {getDemoInfo(activeFile.name, lang)!.shortLabel}:
                           </span>
                           {getDemoInfo(activeFile.name, lang)!.explain}
@@ -1665,8 +1676,8 @@ export const App: React.FC = () => {
                       ? '3モード重複表示＆1グループずつの掃除＋1枚ずつの洗浄＆SNSコピー'
                       : '3-mode Duplicate views + single-group cleanup & clean-to-clipboard',
                     lang === 'ja'
-                      ? 'Space拡大ルーペ・MP4再生・16ファイルのデモデータ同梱'
-                      : 'Space Loupe, MP4 playback & 16-file demo library included',
+                      ? 'Space拡大ルーペ・MP4再生・リアルなデモデータ同梱'
+                      : 'Space Loupe, MP4 playback & curated demo library included',
                   ].map((item) => (
                     <li key={item} className="flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />

@@ -13,7 +13,6 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Star,
   Workflow,
 } from 'lucide-react';
@@ -585,9 +584,11 @@ export const App: React.FC = () => {
         {/* Brand + Open Folder + Recent + Rescan */}
         <div className="flex items-center gap-2 shrink-0">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center shadow-md shadow-indigo-950">
-              <Sparkles className="w-4 h-4 text-slate-950 stroke-[2.5]" />
-            </div>
+            <img
+              src="./icon.png"
+              alt="GenVault"
+              className="w-7 h-7 rounded-lg shadow-md shadow-black/40"
+            />
             <span className="font-bold tracking-tight text-sm text-white">GenVault</span>
             <span
               className={`px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider ${
@@ -1126,7 +1127,11 @@ export const App: React.FC = () => {
       {/* Footer status bar */}
       <footer className="h-6 shrink-0 border-t border-white/[0.06] bg-[#0a0d13] px-3 flex items-center justify-between text-[10px] text-slate-500 font-mono">
         <span className="truncate max-w-[60%]">
-          {folderPath ? `Watching (In-Place): ${folderPath}` : t('app.tagline')}
+          {folderPath
+            ? /[\\/]demo-library$/i.test(folderPath)
+              ? 'Watching (In-Place): Demo Vault (demo-library)'
+              : `Watching (In-Place): ${folderPath}`
+            : t('app.tagline')}
         </span>
         <span>GenVault v{version} · 100% Local & Offline</span>
       </footer>

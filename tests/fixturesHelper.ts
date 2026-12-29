@@ -164,9 +164,12 @@ export async function createComfyWebp(
   height: number,
   promptJson: string,
   workflowJson: string,
+  sourceImageBuf?: Buffer,
 ): Promise<Buffer> {
-  const png = await createGradientPng(width, height, [14, 165, 233], [99, 102, 241], 0.4);
-  const rawWebp = await sharp(png).webp({ quality: 85 }).toBuffer();
+  const png = sourceImageBuf
+    ? await sharp(sourceImageBuf).resize(width, height, { fit: 'cover' }).png().toBuffer()
+    : await createGradientPng(width, height, [14, 165, 233], [99, 102, 241], 0.4);
+  const rawWebp = await sharp(png).webp({ quality: 88 }).toBuffer();
 
   // Extract the image bitstream chunk (VP8 or VP8L) from simple WebP
   const bitstreamChunks = rawWebp.subarray(12);
@@ -207,9 +210,12 @@ export async function createA1111Jpeg(
   width: number,
   height: number,
   parametersText: string,
+  sourceImageBuf?: Buffer,
 ): Promise<Buffer> {
-  const png = await createGradientPng(width, height, [234, 88, 12], [190, 24, 93], 2.2);
-  const rawJpeg = await sharp(png).jpeg({ quality: 88 }).toBuffer();
+  const png = sourceImageBuf
+    ? await sharp(sourceImageBuf).resize(width, height, { fit: 'cover' }).png().toBuffer()
+    : await createGradientPng(width, height, [234, 88, 12], [190, 24, 93], 2.2);
+  const rawJpeg = await sharp(png).jpeg({ quality: 90 }).toBuffer();
 
   const exifTiff = buildExifTiffBuffer({ userCommentUtf16: parametersText });
   const app1Data = Buffer.concat([Buffer.from('Exif\0\0', 'ascii'), exifTiff]);

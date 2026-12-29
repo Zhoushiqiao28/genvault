@@ -104,6 +104,9 @@ function startWatchingFolder(folderPath: string) {
 }
 
 function createWindow() {
+  const iconPath = process.env.VITE_DEV_SERVER_URL
+    ? path.join(__dirname, '../public/icon.png')
+    : path.join(__dirname, '../dist/icon.png');
   mainWindow = new BrowserWindow({
     width: 1480,
     height: 920,
@@ -111,6 +114,7 @@ function createWindow() {
     minHeight: 700,
     backgroundColor: '#0b0e14',
     title: 'GenVault — Local AI Asset Vault',
+    icon: iconPath,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -178,6 +182,16 @@ function createWindow() {
           })()
         `);
         await sleep(1800);
+
+        // Select Starlight Library Stealth PNG so Inspector showcases rich artwork + Stealth PNG alert
+        await win.webContents.executeJavaScript(`
+          (() => {
+            const cards = Array.from(document.querySelectorAll('[data-asset-card="true"]'));
+            const featured = cards.find(c => c.textContent.includes('starlight_library_stealth') || c.textContent.includes('cyber_rooftop'));
+            if (featured) featured.click();
+          })()
+        `);
+        await sleep(350);
 
         // Capture Screen 1: Library (Stacked Default View) + Inspector
         await snap(`screen_1_library_${qaLang}.png`);
