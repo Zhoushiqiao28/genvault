@@ -683,3 +683,243 @@ describe('Polar.sh 2-Device Online License Engine', () => {
     expect(graceExpired.status.isPro).toBe(false);
   });
 });
+
+describe('v1.4.0 2026 AI Parsers, EXIF GPS Audit, 7-Slice LSH Scale & Slim Cache', () => {
+  it('parses ComfyUI GGUF, LoraLoaderModelOnly & WanVideoLoraSelect nodes', async () => {
+    const graph = {
+      '1': { class_type: 'UnetLoaderGGUF', inputs: { unet_name: 'flux1-dev-Q4_K_S.gguf' } },
+      '2': { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: 'styles/anime_flux.safetensors', strength_model: 0.75 } },
+      '3': { class_type: 'WanVideoLoraSelect', inputs: { lora: 'wan21_camera_pan.safetensors', strength: 0.9 } },
+      '4': { class_type: 'WanVideoTextEncode', inputs: { positive_prompt: 'neon city drone shot', negative_prompt: 'blurry' } },
+      '5': { class_type: 'KSampler', inputs: { steps: 20, cfg: 3.5, sampler_name: 'euler', seed: 987654, positive: ['4', 0], negative: ['4', 0] } },
+    };
+    const meta = await parseAssetBuffer(Buffer.from(JSON.stringify(graph)), 'json');
+    expect(meta.generator).toBe('comfyui');
+    expect(meta.models).toContain('flux1-dev-Q4_K_S.gguf');
+    expect(meta.loras.some((l) => l.name === 'anime_flux.safetensors' && l.modelStrength === 0.75)).toBe(true);
+    expect(meta.loras.some((l) => l.name === 'wan21_camera_pan.safetensors' && l.modelStrength === 0.9)).toBe(true);
+  });
+
+  it('parses A1111 Civitai resources, Fooocus JSON, and InvokeAI metadata', async () => {
+    // 1. A1111 with Civitai resources
+    const a1111Params =
+      'silver fox spirit, misty shrine\nNegative prompt: worst quality\nSteps: 28, Sampler: DPM++ 2M, CFG scale: 6, Seed: 42, Size: 832x1216, Civitai resources: [{"type":"checkpoint","modelName":"IllustriousXL","modelVersionName":"v2.0"},{"type":"lora","modelName":"ShrineGlow","weight":0.65}]';
+    const basePng = await createGradientPng(64, 64, [20, 40, 80], [200, 120, 180]);
+    const a1111Png = injectPngTextChunks(basePng, { parameters: a1111Params });
+    const parsedA1111 = await parseAssetBuffer(a1111Png, 'png', { checkStealthPng: false });
+    expect(parsedA1111.models).toContain('IllustriousXL (v2.0)');
+    expect(parsedA1111.loras.some((l) => l.name === 'ShrineGlow' && l.modelStrength === 0.65)).toBe(true);
+
+    // 2. Fooocus JSON parameters
+    const fooocusJson = JSON.stringify({
+      Prompt: 'cozy cyberpunk ramen stall',
+      'Negative Prompt': 'lowres',
+      'Base Model': 'juggernautXL_v8Rundiffusion.safetensors',
+      'LoRA 1': ['ramen_detail.safetensors', 0.8],
+      Sampler: 'dpmpp_2m_sde_gpu',
+      Scheduler: 'karras',
+      Steps: 30,
+      'Guidance Scale': 4.0,
+      Seed: 777123,
+      Resolution: [1024, 1024],
+    });
+    const fooocusPng = injectPngTextChunks(basePng, { parameters: fooocusJson });
+    const parsedFooocus = await parseAssetBuffer(fooocusPng, 'png', { checkStealthPng: false });
+    expect(parsedFooocus.generator).toBe('fooocus');
+    expect(parsedFooocus.models).toEqual(['juggernautXL_v8Rundiffusion.safetensors']);
+    expect(parsedFooocus.loras[0]).toEqual({ name: 'ramen_detail.safetensors', modelStrength: 0.8 });
+
+    // 3. InvokeAI metadata chunk
+    const invokeJson = JSON.stringify({
+      positive_prompt: 'solarpunk greenhouse interior',
+      negative_prompt: 'dark',
+      model: { name: 'sdxl_base_1.0' },
+      loras: [{ lora: { name: 'botanical_style' }, weight: 0.6 }],
+      steps: 24,
+      cfg_scale: 7,
+      scheduler: 'euler_a',
+      seed: 112233,
+      width: 1024,
+      height: 1024,
+    });
+    const invokePng = injectPngTextChunks(basePng, { invokeai_metadata: invokeJson });
+    const parsedInvoke = await parseAssetBuffer(invokePng, 'png', { checkStealthPng: false });
+    expect(parsedInvoke.generator).toBe('invokeai');
+    expect(parsedInvoke.models).toEqual(['sdxl_base_1.0']);
+    expect(parsedInvoke.loras[0]).toEqual({ name: 'botanical_style', modelStrength: 0.6 });
+  });
+
+  it('detects EXIF GPS coordinates and DeviceModel and strips them losslessly', async () => {
+    // Build a minimal TIFF/EXIF header with DeviceModel (0x0110) and GPSInfoIFD (0x8825)
+    const modelStr = Buffer.from('iPhone 16 Pro\0', 'ascii');
+    const exif = Buffer.alloc(160, 0);
+    exif.write('Exif\0\0II', 0, 'ascii');
+    exif.writeUInt16LE(42, 8); // TIFF magic
+    exif.writeUInt32LE(8, 10); // IFD0 offset (relative to byte 6)
+    // IFD0 at TIFF+8 = buf+14
+    exif.writeUInt16LE(2, 14); // 2 entries
+    // Entry 1: Model (0x0110), ASCII(2), count=14, ptr=38
+    exif.writeUInt16LE(0x0110, 16);
+    exif.writeUInt16LE(2, 18);
+    exif.writeUInt32LE(modelStr.length, 20);
+    exif.writeUInt32LE(38, 24);
+    // Entry 2: GPSInfoIFDPointer (0x8825), LONG(4), count=1, value=56
+    exif.writeUInt16LE(0x8825, 28);
+    exif.writeUInt16LE(4, 30);
+    exif.writeUInt32LE(1, 32);
+    exif.writeUInt32LE(56, 36);
+    // Next IFD = 0 at 40..43
+    modelStr.copy(exif, 6 + 38);
+    // GPS IFD at TIFF+56 = buf+62
+    exif.writeUInt16LE(4, 62); // 4 entries
+    // GPSLatitudeRef 'N'
+    exif.writeUInt16LE(0x0001, 64); exif.writeUInt16LE(2, 66); exif.writeUInt32LE(2, 68); exif.write('N\0', 72, 'ascii');
+    // GPSLatitude (3 rationals = 24 bytes at TIFF+106 = buf+112)
+    exif.writeUInt16LE(0x0002, 76); exif.writeUInt16LE(5, 78); exif.writeUInt32LE(3, 80); exif.writeUInt32LE(106, 84);
+    // GPSLongitudeRef 'E'
+    exif.writeUInt16LE(0x0003, 88); exif.writeUInt16LE(2, 90); exif.writeUInt32LE(2, 92); exif.write('E\0', 96, 'ascii');
+    // GPSLongitude (3 rationals = 24 bytes at TIFF+130 = buf+136)
+    exif.writeUInt16LE(0x0004, 100); exif.writeUInt16LE(5, 102); exif.writeUInt32LE(3, 104); exif.writeUInt32LE(130, 108);
+    // Lat = 35° 40' 52" N
+    exif.writeUInt32LE(35, 112); exif.writeUInt32LE(1, 116);
+    exif.writeUInt32LE(40, 120); exif.writeUInt32LE(1, 124);
+    exif.writeUInt32LE(52, 128); exif.writeUInt32LE(1, 132);
+    // Lon = 139° 46' 1" E
+    exif.writeUInt32LE(139, 136); exif.writeUInt32LE(1, 140);
+    exif.writeUInt32LE(46, 144); exif.writeUInt32LE(1, 148);
+    exif.writeUInt32LE(1, 152); exif.writeUInt32LE(1, 156);
+
+    // Embed into a valid JPEG via APP1
+    const baseJpg = await createA1111Jpeg(64, 64, 'test prompt\nSteps: 1, Seed: 1');
+    const app1Len = exif.length + 2;
+    const app1 = Buffer.alloc(2 + 2 + exif.length);
+    app1[0] = 0xff;
+    app1[1] = 0xe1;
+    app1.writeUInt16BE(app1Len, 2);
+    exif.copy(app1, 4);
+    const gpsJpg = Buffer.concat([baseJpg.subarray(0, 2), app1, baseJpg.subarray(2)]);
+
+    const src = path.join(tmpDir, 'gps_test.jpg');
+    await fs.writeFile(src, gpsJpg);
+    const parsed = await parseAssetFile(src);
+    expect(parsed.privacyFindings.some((f) => f.type === 'exif_gps' && f.match.includes('35.681'))).toBe(true);
+    expect(parsed.privacyFindings.some((f) => f.type === 'device_info' && f.match.includes('iPhone 16 Pro'))).toBe(true);
+
+    const outDir = path.join(tmpDir, 'gps_clean');
+    const res = await sanitizeFileToDir(src, {
+      outputDir: outDir,
+      stripMetadata: true,
+      stripStealth: false,
+      sanitizeJsonPaths: false,
+      customKeywords: [],
+      preserveSubfolders: false,
+    });
+    expect(res.verifiedClean).toBe(true);
+  });
+
+  it('clusters 2,500 synthetic assets across subfolders quickly using 7-slice LSH with zero chaining', () => {
+    const mkRandHex64 = (idx: number) => {
+      const h = crypto.createHash('sha256').update(`img-${idx}`).digest('hex');
+      return h.slice(0, 16);
+    };
+    const pool: AssetRecord[] = [];
+    for (let i = 0; i < 2496; i++) {
+      pool.push({
+        id: `s_${i}`,
+        filePath: `/vault/sub_${i % 10}/s_${i}.png`,
+        fileName: `s_${i}.png`,
+        dirPath: `/vault/sub_${i % 10}`,
+        relativeDir: `sub_${i % 10}`,
+        sizeBytes: 100000 + i,
+        mtimeMs: 1_000_000 + i * 1000,
+        format: 'png',
+        dhash: mkRandHex64(i),
+        contentHash: `ch_${i}`,
+        rating: 0,
+        picked: false,
+        rejected: false,
+        userTags: [],
+        metadata: {
+          generator: 'comfyui',
+          format: 'png',
+          width: 1024,
+          height: 1024,
+          positivePrompt: '',
+          negativePrompt: '',
+          models: [],
+          loras: [],
+          hasWorkflow: false,
+          hasStealthMetadata: false,
+          privacyFindings: [],
+        },
+      });
+    }
+    // Inject a 5-bit similar pair across DIFFERENT subfolders (sub_0 vs sub_9)
+    const baseHash = '0123456789abcdef';
+    const pairHash = (BigInt('0x' + baseHash) ^ 0x1fn).toString(16).padStart(16, '0');
+    pool.push(
+      { ...pool[0], id: 'lsh_a', filePath: '/vault/sub_0/lsh_a.png', dirPath: '/vault/sub_0', dhash: baseHash, contentHash: 'la', mtimeMs: 1 },
+      { ...pool[1], id: 'lsh_b', filePath: '/vault/sub_9/lsh_b.png', dirPath: '/vault/sub_9', dhash: pairHash, contentHash: 'lb', mtimeMs: 9_999_999 },
+    );
+
+    const t0 = Date.now();
+    const { groups } = buildBurstGroups(pool, 'balanced');
+    const elapsedMs = Date.now() - t0;
+
+    expect(elapsedMs).toBeLessThan(1000);
+    const hit = groups.find((g) => g.assetIds.includes('lsh_a') && g.assetIds.includes('lsh_b'));
+    expect(hit).toBeDefined();
+    expect(hit!.reason).toBe('visual_similar');
+  });
+
+  it('stores slim cache without rawWorkflowJson, loads full metadata lazily, and handles smart rename collisions', async () => {
+    const vDir = path.join(tmpDir, 'slim_vault');
+    const cacheFile = path.join(tmpDir, 'slim_cache.json');
+    await fs.mkdir(vDir, { recursive: true });
+    const basePng = await createGradientPng(64, 64, [10, 120, 200], [200, 100, 20]);
+    const p1 = path.join(vDir, 'shot_1.png');
+    const p2 = path.join(vDir, 'shot_2.png');
+    const rawBuf = injectPngTextChunks(basePng, {
+      prompt: JSON.stringify(SAMPLE_COMFY_PROMPT_A),
+      workflow: JSON.stringify({ nodes: [{ id: 1, type: 'SaveImage' }] }),
+    });
+    await fs.writeFile(p1, rawBuf);
+    await fs.writeFile(p2, rawBuf);
+
+    const idx = new VaultIndexer(cacheFile, path.join(tmpDir, 'slim_thumbs'));
+    const { assets } = await idx.indexFolder(vDir, false, undefined, { generateThumbs: false, checkStealthPng: false });
+    expect(assets[0].metadata.hasWorkflow).toBe(true);
+    expect(assets[0].metadata.rawWorkflowJson).toBeUndefined();
+
+    const cacheText = await fs.readFile(cacheFile, 'utf8');
+    expect(cacheText).not.toContain('rawWorkflowJson');
+
+    const full = await idx.getFullAssetMetadata(assets[0].id);
+    expect(full?.rawWorkflowJson).toContain('SaveImage');
+
+    // Smart rename collision check (same model & seed -> shot 2 gets _2)
+    const outDir = path.join(tmpDir, 'smart_renamed');
+    const r1 = await sanitizeFileToDir(p1, {
+      outputDir: outDir,
+      stripMetadata: true,
+      stripStealth: false,
+      sanitizeJsonPaths: false,
+      customKeywords: [],
+      preserveSubfolders: false,
+      renamePattern: 'date_model_seed',
+    });
+    const r2 = await sanitizeFileToDir(p2, {
+      outputDir: outDir,
+      stripMetadata: true,
+      stripStealth: false,
+      sanitizeJsonPaths: false,
+      customKeywords: [],
+      preserveSubfolders: false,
+      renamePattern: 'date_model_seed',
+    });
+    expect(path.basename(r1.outputPath)).toMatch(/^\d{8}_animagineXL_v40Opt_.*\.png$/);
+    expect(path.basename(r2.outputPath)).toMatch(/_2\.png$/);
+    expect(r1.verifiedClean).toBe(true);
+    expect(r2.verifiedClean).toBe(true);
+  });
+});

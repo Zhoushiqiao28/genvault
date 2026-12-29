@@ -38,6 +38,7 @@ interface ContextMenuProps {
   onSetCompareA: (id: string) => void;
   onSetCompareB: (id: string) => void;
   onCopyText: (label: string, text: string) => void;
+  onCopyWorkflow: (id: string) => void;
   onReveal: (filePath: string) => void;
   onTrash: (id: string) => void;
 }
@@ -53,6 +54,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onSetCompareA,
   onSetCompareB,
   onCopyText,
+  onCopyWorkflow,
   onReveal,
   onTrash,
 }) => {
@@ -168,7 +170,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         <span>{t('inspector.setB')}</span>
       </button>
 
-      {(asset.metadata.positivePrompt || asset.metadata.seed || asset.metadata.rawWorkflowJson) && (
+      {(asset.metadata.positivePrompt || asset.metadata.seed || asset.metadata.hasWorkflow) && (
         <>
           <div className="my-1 border-t border-white/[0.07]" />
           {asset.metadata.positivePrompt && (
@@ -195,14 +197,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               <span>{t('ctx.copySeed')}</span>
             </button>
           )}
-          {(asset.metadata.rawWorkflowJson || asset.metadata.rawPromptJson) && (
+          {asset.metadata.hasWorkflow && (
             <button
               className={itemClass}
               onClick={() => {
-                onCopyText(
-                  'Workflow JSON',
-                  asset.metadata.rawWorkflowJson || asset.metadata.rawPromptJson || '',
-                );
+                onCopyWorkflow(asset.id);
                 onClose();
               }}
             >

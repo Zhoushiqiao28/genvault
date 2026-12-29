@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { compareMetadata } from '@core/diff/diffEngine.js';
 import { GENVAULT_CONFIG } from '@core/license/config.js';
+import { sanitizeJsonObject } from '@core/parsers/privacyScanner.js';
 import { AdSlot } from './components/AdSlot.js';
 import {
   analyzeBrowserFile,
@@ -42,14 +43,32 @@ function fmtBytes(bytes: number): string {
 }
 
 export const App: React.FC = () => {
-  const [lang, setLang] = useState<WebLang>(() =>
-    typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('ja')
+  const [lang, setLang] = useState<WebLang>(() => {
+    if (typeof window !== 'undefined') {
+      const q = new URLSearchParams(window.location.search).get('lang');
+      if (q === 'en' || q === 'ja') return q;
+    }
+    return typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('ja')
       ? 'ja'
-      : 'en',
-  );
+      : 'en';
+  });
   const t = useMemo(() => createWebT(lang), [lang]);
 
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title = t('page.title');
+    try {
+      const u = new URL(window.location.href);
+      if (lang === 'en') u.searchParams.set('lang', 'en');
+      else u.searchParams.delete('lang');
+      window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+    } catch {
+      // ignore history errors
+    }
+  }, [lang, t]);
+
   const [files, setFiles] = useState<WebAnalyzedFile[]>([]);
+  const [isDemoSession, setIsDemoSession] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [compareAId, setCompareAId] = useState<string | null>(null);
   const [compareBId, setCompareBId] = useState<string | null>(null);
@@ -61,6 +80,7 @@ export const App: React.FC = () => {
   const [cleanResult, setCleanResult] = useState<WebSanitizeResult | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedNeg, setCopiedNeg] = useState(false);
   const [overflowExtraCount, setOverflowExtraCount] = useState(0);
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
 
@@ -71,44 +91,56 @@ export const App: React.FC = () => {
     setTimeout(() => setToast(null), 3200);
   }, []);
 
-  const ingestFileList = useCallback(async (rawFiles: Array<{ name: string; bytes: Uint8Array }>) => {
-    const analyzed: WebAnalyzedFile[] = [];
-    for (const rf of rawFiles) {
-      const item = await analyzeBrowserFile(rf.name, rf.bytes);
-      analyzed.push(item);
-    }
-    if (analyzed.length === 0) return;
+  const ingestFileList = useCallback(
+    async (
+      rawFiles: Array<{ name: string; bytes: Uint8Array }>,
+      options?: { replaceExisting?: boolean; markDemo?: boolean },
+    ) => {
+      const analyzed: WebAnalyzedFile[] = [];
+      for (const rf of rawFiles) {
+        const item = await analyzeBrowserFile(rf.name, rf.bytes);
+        analyzed.push(item);
+      }
+      if (analyzed.length === 0) return;
 
-    setFiles((prev) => [...analyzed, ...prev]);
-    setActiveId(analyzed[0].id);
-    setCleanResult(null);
+      setFiles((prev) => (options?.replaceExisting ? analyzed : [...analyzed, ...prev]));
+      setIsDemoSession(Boolean(options?.markDemo));
+      setActiveId(analyzed[0].id);
+      setCleanResult(null);
 
-    const imgs = analyzed.filter((a) => a.objectUrl);
-    if (imgs.length >= 2) {
-      setCompareAId(imgs[0].id);
-      setCompareBId(imgs[1].id);
-    } else if (imgs.length === 1) {
-      setCompareAId((cur) => cur ?? imgs[0].id);
-      setCompareBId((cur) => (cur ? cur : imgs[0].id));
-    }
-  }, []);
+      const imgs = analyzed.filter(
+        (a) => a.objectUrl && (a.format === 'png' || a.format === 'webp' || a.format === 'jpeg'),
+      );
+      if (imgs.length >= 2) {
+        setCompareAId(imgs[0].id);
+        setCompareBId(imgs[1].id);
+      } else if (imgs.length === 1) {
+        setCompareAId((cur) => (options?.replaceExisting ? imgs[0].id : cur ?? imgs[0].id));
+        setCompareBId((cur) => (options?.replaceExisting ? null : cur ? cur : imgs[0].id));
+      }
+    },
+    [],
+  );
 
-  const handleBrowserFiles = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const all = Array.from(fileList);
-    const maxBatch = GENVAULT_CONFIG.webMaxFilesPerBatch;
-    const accepted = all.slice(0, maxBatch);
-    setOverflowExtraCount(all.length > maxBatch ? all.length - maxBatch : 0);
+  const handleBrowserFiles = useCallback(
+    async (fileList: FileList | File[] | null) => {
+      if (!fileList || fileList.length === 0) return;
+      const all = Array.from(fileList);
+      const maxBatch = GENVAULT_CONFIG.webMaxFilesPerBatch;
+      const accepted = all.slice(0, maxBatch);
+      setOverflowExtraCount(all.length > maxBatch ? all.length - maxBatch : 0);
 
-    const items: Array<{ name: string; bytes: Uint8Array }> = [];
-    for (const f of accepted) {
-      const ab = await f.arrayBuffer();
-      items.push({ name: f.name, bytes: new Uint8Array(ab) });
-    }
-    await ingestFileList(items);
-  };
+      const items: Array<{ name: string; bytes: Uint8Array }> = [];
+      for (const f of accepted) {
+        const ab = await f.arrayBuffer();
+        items.push({ name: f.name, bytes: new Uint8Array(ab) });
+      }
+      await ingestFileList(items, { replaceExisting: isDemoSession, markDemo: false });
+    },
+    [ingestFileList, isDemoSession],
+  );
 
-  const handleLoadDemo = async () => {
+  const handleLoadDemo = useCallback(async () => {
     setLoadingDemo(true);
     setOverflowExtraCount(0);
     try {
@@ -124,12 +156,29 @@ export const App: React.FC = () => {
         if (!res.ok) continue;
         loaded.push({ name, bytes: new Uint8Array(await res.arrayBuffer()) });
       }
-      setFiles([]);
-      await ingestFileList(loaded);
+      await ingestFileList(loaded, { replaceExisting: true, markDemo: true });
     } finally {
       setLoadingDemo(false);
     }
-  };
+  }, [ingestFileList]);
+
+  // 0-Second Aha: auto-load 4 real sample files on initial mount
+  useEffect(() => {
+    handleLoadDemo();
+  }, [handleLoadDemo]);
+
+  // Global Ctrl+V clipboard paste support for instant 1-second repeat checks
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const pastedFiles = e.clipboardData?.files;
+      if (pastedFiles && pastedFiles.length > 0) {
+        e.preventDefault();
+        handleBrowserFiles(pastedFiles);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handleBrowserFiles]);
 
   const activeFile = useMemo(
     () => files.find((f) => f.id === activeId) ?? files[0] ?? null,
@@ -177,7 +226,7 @@ export const App: React.FC = () => {
             <img src="/assets/icon.png" alt="GenVault" className="w-8 h-8 rounded-lg shadow" />
             <span className="font-extrabold tracking-tight text-base text-white">GenVault</span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
-              v1.3
+              v1.4
             </span>
           </a>
 
@@ -300,6 +349,14 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
+              {/* Demo Preview Banner */}
+              {isDemoSession && files.length > 0 && (
+                <div className="mt-4 rounded-xl bg-indigo-500/12 border border-indigo-400/35 px-3.5 py-2 text-xs text-indigo-100 flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <span>{t('sandbox.demoBanner')}</span>
+                </div>
+              )}
+
               {/* Soft Per-Batch Overflow Banner (keeps first 3 processed, invites Desktop Free for bulk) */}
               {overflowExtraCount > 0 && (
                 <div className="mt-4 rounded-xl bg-amber-500/12 border border-amber-400/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -356,7 +413,7 @@ export const App: React.FC = () => {
                             {alerts}
                           </span>
                         )}
-                        {f.objectUrl && (
+                        {f.objectUrl && (f.format === 'png' || f.format === 'webp' || f.format === 'jpeg') && (
                           <span className="flex gap-1 ml-1">
                             <button
                               onClick={(e) => {
@@ -434,7 +491,17 @@ export const App: React.FC = () => {
                     {/* Left Preview + Clean CTA */}
                     <div className="lg:col-span-5 space-y-4">
                       <div className="rounded-xl bg-[#070a10] border border-white/[0.08] aspect-square max-h-[360px] w-full flex items-center justify-center overflow-hidden relative">
-                        {activeFile.objectUrl ? (
+                        {activeFile.objectUrl && (activeFile.format === 'mp4' || activeFile.format === 'webm') ? (
+                          <video
+                            key={activeFile.id}
+                            src={activeFile.objectUrl}
+                            controls
+                            loop
+                            muted
+                            playsInline
+                            className="max-h-full max-w-full object-contain bg-black"
+                          />
+                        ) : activeFile.objectUrl ? (
                           <img
                             src={activeFile.objectUrl}
                             alt={activeFile.name}
@@ -466,7 +533,10 @@ export const App: React.FC = () => {
                           <Download className="w-4 h-4" />
                           {t('sandbox.cleanDownload')}
                         </button>
-                        {activeFile.objectUrl && (
+                        {activeFile.objectUrl &&
+                          (activeFile.format === 'png' ||
+                            activeFile.format === 'webp' ||
+                            activeFile.format === 'jpeg') && (
                           <button
                             onClick={handleSanitizeCopy}
                             className="py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
@@ -478,19 +548,49 @@ export const App: React.FC = () => {
                       </div>
 
                       {cleanResult && (
-                        <div className="rounded-xl bg-emerald-950/40 border border-emerald-500/45 p-3.5 text-xs space-y-1.5">
+                        <div className="rounded-xl bg-emerald-950/45 border border-emerald-400/50 p-3.5 text-xs space-y-2 shadow-lg shadow-emerald-950/40">
                           <div className="font-bold text-emerald-300 flex items-center gap-1.5">
                             <CheckCircle2 className="w-4 h-4" />
                             {t('sandbox.verifiedClean')}
                           </div>
-                          <div className="font-mono text-[11px] text-slate-300">
+                          <div className="font-mono text-[11px] text-slate-200">
                             {cleanResult.outName} · {fmtBytes(cleanResult.bytesBefore)} →{' '}
-                            <span className="text-emerald-300">{fmtBytes(cleanResult.bytesAfter)}</span>
+                            <span className="text-emerald-300 font-bold">{fmtBytes(cleanResult.bytesAfter)}</span>
+                            {cleanResult.bytesAfter < cleanResult.bytesBefore && (
+                              <span className="ml-1.5 text-emerald-400">
+                                (-{fmtBytes(cleanResult.bytesBefore - cleanResult.bytesAfter)})
+                              </span>
+                            )}
                           </div>
-                          {cleanResult.strippedChunks.length > 0 && (
-                            <div className="font-mono text-[10px] text-slate-400">
-                              Stripped: {cleanResult.strippedChunks.join(', ')}
-                              {cleanResult.stealthRemoved ? ' (Stealth LSB Scrubbed)' : ''}
+                          {(activeFile.metadata.privacyFindings.length > 0 ||
+                            cleanResult.strippedChunks.length > 0) && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <span className="text-[10px] font-semibold text-emerald-200/80 uppercase">
+                                {t('sandbox.eliminatedLabel')}:
+                              </span>
+                              {Array.from(
+                                new Set(
+                                  activeFile.metadata.privacyFindings.map((pf) => pf.type.toUpperCase()),
+                                ),
+                              ).map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/35 text-rose-200 text-[10px] font-mono line-through"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                              {Array.from(new Set(cleanResult.strippedChunks)).map((c) => (
+                                <span
+                                  key={c}
+                                  className="px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 text-[10px] font-mono line-through"
+                                >
+                                  {c}
+                                </span>
+                              ))}
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[10px] font-mono font-bold">
+                                → 0 LEAKS
+                              </span>
                             </div>
                           )}
                         </div>
@@ -573,6 +673,93 @@ export const App: React.FC = () => {
                           <div className="rounded-xl bg-[#090c12] border border-white/[0.08] p-3 text-xs font-mono text-slate-200 leading-relaxed max-h-32 overflow-y-auto">
                             {activeFile.metadata.positivePrompt}
                           </div>
+                        </div>
+                      )}
+
+                      {/* Negative Prompt */}
+                      {activeFile.metadata.negativePrompt && (
+                        <div>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                              Negative Prompt
+                            </span>
+                            <button
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(
+                                  activeFile.metadata.negativePrompt,
+                                );
+                                setCopiedNeg(true);
+                                setTimeout(() => setCopiedNeg(false), 1500);
+                              }}
+                              className="text-xs text-slate-400 hover:text-slate-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              {copiedNeg ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" /> Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" /> Copy
+                                </>
+                              )}
+                            </button>
+                          </div>
+                          <div className="rounded-xl bg-[#090c12] border border-white/[0.08] p-3 text-xs font-mono text-rose-200/85 leading-relaxed max-h-24 overflow-y-auto">
+                            {activeFile.metadata.negativePrompt}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* ComfyUI Workflow JSON Quick Actions */}
+                      {(activeFile.metadata.rawWorkflowJson || activeFile.metadata.rawPromptJson) && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            onClick={async () => {
+                              const raw =
+                                activeFile.metadata.rawWorkflowJson ||
+                                activeFile.metadata.rawPromptJson ||
+                                '';
+                              await navigator.clipboard.writeText(raw);
+                              showToast(t('sandbox.copiedWorkflowToast'));
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/35 text-indigo-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <FileJson className="w-3.5 h-3.5" />
+                            {t('sandbox.copyWorkflow')}
+                          </button>
+                          <button
+                            onClick={() => {
+                              const raw =
+                                activeFile.metadata.rawWorkflowJson ||
+                                activeFile.metadata.rawPromptJson ||
+                                '';
+                              let outputText = raw;
+                              try {
+                                const parsedObj = JSON.parse(raw);
+                                outputText = JSON.stringify(
+                                  sanitizeJsonObject(parsedObj).sanitized,
+                                  null,
+                                  2,
+                                );
+                              } catch {
+                                // fallback raw
+                              }
+                              const dot = activeFile.name.lastIndexOf('.');
+                              const stem = dot > 0 ? activeFile.name.slice(0, dot) : activeFile.name;
+                              const blob = new Blob([outputText], { type: 'application/json' });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `${stem}_clean_workflow.json`;
+                              a.click();
+                              setTimeout(() => URL.revokeObjectURL(url), 1500);
+                              showToast(t('sandbox.downloadedRedactedToast'));
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            {t('sandbox.downloadRedactedJson')}
+                          </button>
                         </div>
                       )}
 
@@ -841,27 +1028,34 @@ export const App: React.FC = () => {
               </h2>
               <p className="mt-3 text-sm text-slate-400 leading-relaxed">{t('desktop.subtitle')}</p>
             </div>
-            <div className="flex flex-wrap gap-2.5 shrink-0">
-              {GENVAULT_CONFIG.microsoftStoreUrl && (
+            <div className="flex flex-col items-start md:items-end gap-2 shrink-0 max-w-md">
+              <div className="flex flex-wrap gap-2.5">
+                {GENVAULT_CONFIG.microsoftStoreUrl && (
+                  <a
+                    href={GENVAULT_CONFIG.microsoftStoreUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold inline-flex items-center gap-2 shadow-xl transition"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    {t('desktop.downloadStore')}
+                  </a>
+                )}
                 <a
-                  href={GENVAULT_CONFIG.microsoftStoreUrl}
+                  href={GENVAULT_CONFIG.githubReleasesUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold inline-flex items-center gap-2 shadow-xl transition"
+                  className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold inline-flex items-center gap-2 shadow-xl shadow-indigo-950/60 shrink-0 transition"
                 >
-                  <ShieldCheck className="w-4 h-4" />
-                  {t('desktop.downloadStore')}
+                  <Download className="w-4 h-4" />
+                  {t('desktop.downloadFree')}
                 </a>
+              </div>
+              {!GENVAULT_CONFIG.microsoftStoreUrl && (
+                <p className="text-[11px] text-slate-400 leading-relaxed md:text-right">
+                  {t('desktop.smartScreenNote')}
+                </p>
               )}
-              <a
-                href={GENVAULT_CONFIG.githubReleasesUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold inline-flex items-center gap-2 shadow-xl shadow-indigo-950/60 shrink-0 transition"
-              >
-                <Download className="w-4 h-4" />
-                {t('desktop.downloadFree')}
-              </a>
             </div>
           </div>
 
@@ -909,36 +1103,36 @@ export const App: React.FC = () => {
             })}
           </div>
 
-          {/* Real Desktop Screenshots Gallery */}
+          {/* Real Desktop Screenshots Gallery (auto-switched JA / EN) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {[
               {
-                src: '/assets/screen_1_library_ja.png',
+                src: `/assets/screen_1_library_${lang}.png`,
                 caption:
                   lang === 'ja'
-                    ? 'スタック統合ライブラリ ＋ リアルタイム機密・ステルスPNG警告'
-                    : 'Stacked In-Place Library + Instant Privacy & Stealth PNG Alerts',
+                    ? 'スタック統合ライブラリ ＋ リアルタイム機密・EXIF GPS・ステルスPNG警告'
+                    : 'Stacked In-Place Library + Instant Privacy, EXIF GPS & Stealth PNG Alerts',
               },
               {
-                src: '/assets/screen_2_duplicates_ja.png',
+                src: `/assets/screen_2_duplicates_${lang}.png`,
                 caption:
                   lang === 'ja'
                     ? '重複・連番グループ整理ビュー（理由・削減容量表示＋ベスト1枚残し）'
                     : 'Horizontal Duplicates & Burst Organizer (Reclaimable Space + Keep Best)',
               },
               {
-                src: '/assets/screen_4_compare_diff_ja.png',
+                src: `/assets/screen_4_compare_diff_${lang}.png`,
                 caption:
                   lang === 'ja'
-                    ? 'A/B同期ズーム ＋ トーナメント選別フィルムストリップ ＋ ノード差分'
-                    : 'Sync-Zoom A/B + Tournament Filmstrip + Prompt, LoRA & ComfyUI Node Diff',
+                    ? 'A/B同期ズーム ＋ トーナメント選別フィルムストリップ ＋ ノード差分（無料開放）'
+                    : 'Sync-Zoom A/B + Tournament Filmstrip + Prompt, LoRA & Node Diff (Free!)',
               },
               {
-                src: '/assets/screen_5_sanitizer_ja.png',
+                src: `/assets/screen_5_sanitizer_${lang}.png`,
                 caption:
                   lang === 'ja'
-                    ? '一括無劣化メタデータ洗浄＆検証済CLEANレポート'
-                    : 'Batch Lossless Privacy Sanitizer & Verified Clean Export Report',
+                    ? '一括無劣化メタデータ洗浄 ＋ 自動リネーム＆検証済CLEANレポート'
+                    : 'Batch Lossless Privacy Sanitizer + Auto-Rename & Verified Clean Report',
               },
             ].map((shot) => (
               <figure
@@ -1032,7 +1226,7 @@ export const App: React.FC = () => {
                   },
                   {
                     q: 'Q. Pro版（$10 買い切り）で増える機能は何ですか？',
-                    a: '「全重複グループの1クリック一括自動クリーン」「複数枚・フォルダ丸ごとの一括無劣化洗浄」「A/Bスワイプ比較＆ノード自動差分」「カスタムNGワード辞書」など、手作業の時間を一気に短縮する自動化機能がすべて解放されます。',
+                    a: '「全重複グループの1クリック一括自動クリーン（賢いベスト自動選定）」「フォルダ一括無劣化洗浄＋自動リネーム（日付_モデル_Seed）」「Excel対応CSV/JSONカタログ出力」「カスタムNGワード辞書」など、大量作業の時間を一気に短縮する自動化機能がすべて解放されます。',
                   },
                   {
                     q: 'Q. ローカルAI環境やGPU・SSD選びの記事はありますか？',
@@ -1050,7 +1244,7 @@ export const App: React.FC = () => {
                   },
                   {
                     q: 'Q. What does the $10 one-time Pro Lifetime license unlock?',
-                    a: '1-click Auto-Clean across all duplicate groups, batch folder lossless sanitization, A/B Swipe Curtain + automatic Prompt/LoRA/Node Diff, and custom privacy redaction keywords — valid on up to 2 PCs.',
+                    a: '1-click Auto-Clean across all duplicate groups (smart best-shot ranking), batch folder lossless sanitization + auto-rename templates ({date}_{model}_{seed}), Excel-ready CSV/JSON catalog export, and custom privacy redaction keywords — valid on up to 2 PCs.',
                   },
                   {
                     q: 'Q. Where can I follow updates or read dev notes?',
@@ -1090,20 +1284,20 @@ export const App: React.FC = () => {
                 <ul className="mt-6 space-y-2.5 text-xs text-slate-300">
                   {[
                     lang === 'ja'
-                      ? 'Web版：回数無制限・1回3枚まで無料診断＆洗浄＋A/B差分'
-                      : 'Web Sandbox: Unlimited repeats (up to 3 files/drop) & A/B diff',
+                      ? 'Web版：回数無制限・1回3枚まで無料診断＆洗浄＋Ctrl+V貼付'
+                      : 'Web Sandbox: Unlimited repeats (3 files/drop) + Ctrl+V paste',
                     lang === 'ja'
-                      ? 'Desktop版：ファイル数無制限（5万〜10万枚でもずっと無料）'
-                      : 'Desktop App: Unlimited library size (50,000+ files free forever)',
+                      ? 'Desktop版：ファイル数無制限（5万枚でも爆速・LSH重複検出）'
+                      : 'Desktop App: Unlimited library size (50,000+ ready w/ 7-slice LSH)',
                     lang === 'ja'
-                      ? '3モード重複・連番の自動検出＆1グループ単位のベスト残し掃除'
-                      : 'All 3 Duplicate/Burst views + single-group Keep-Best cleanup',
+                      ? 'A/B同期ズーム＆スワイプ比較＋プロンプト/LoRA/ノード差分（無料）'
+                      : 'A/B Sync-Zoom, Swipe Curtain & ComfyUI Node Diff (Free!)',
                     lang === 'ja'
-                      ? 'Space拡大ルーペ・MP4再生・1枚ずつの洗浄＆SNS即コピー'
-                      : 'Space Loupe, MP4 playback, single-file clean & SNS clipboard copy',
+                      ? '3モード重複表示＆1グループずつの掃除＋1枚ずつの洗浄＆SNSコピー'
+                      : '3-mode Duplicate views + single-group cleanup & clean-to-clipboard',
                     lang === 'ja'
-                      ? '16ファイルのマルチ形式デモライブラリ同梱'
-                      : '16-file multi-format demo library included',
+                      ? 'Space拡大ルーペ・MP4再生・16ファイルのデモデータ同梱'
+                      : 'Space Loupe, MP4 playback & 16-file demo library included',
                   ].map((item) => (
                     <li key={item} className="flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1144,11 +1338,11 @@ export const App: React.FC = () => {
                       ? '全重複・連番グループを「1クリックで一括自動クリーン」'
                       : '1-Click Auto-Clean Across All Duplicate & Burst Groups',
                     lang === 'ja'
-                      ? '複数枚・フォルダ丸ごとの「一括無劣化メタデータ洗浄」'
-                      : 'Batch Lossless Folder Sanitizer & Verified Clean Export',
+                      ? 'フォルダ丸ごと一括無劣化洗浄 ＋ 自動リネーム出力'
+                      : 'Batch Lossless Folder Sanitizer + Auto-Rename ({date}_{model}_{seed})',
                     lang === 'ja'
-                      ? 'A/Bスワイプ比較 ＋ プロンプト / LoRA / ノード自動Diff'
-                      : 'A/B Swipe Curtain + Auto Prompt, LoRA & ComfyUI Node Diff',
+                      ? 'プロンプト＆パラメータ一覧の一括 CSV / JSON 書き出し（Excel対応）'
+                      : '1-Click Prompt & Metadata Catalog Export (Excel-ready CSV / JSON)',
                     lang === 'ja'
                       ? 'カスタムNGワード辞書（本名・クライアント案件名を自動マスク）'
                       : 'Custom Redaction Keyword Dictionary (real names / private LoRAs)',

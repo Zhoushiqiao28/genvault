@@ -90,10 +90,57 @@ export function parseA1111Parameters(
 ): ParsedMetadata {
   const text = rawParameters.trim();
 
-  // Check for SwarmUI JSON embedded inside parameters
+  // Check for SwarmUI JSON or Fooocus JSON embedded inside parameters
   if (text.startsWith('{')) {
     try {
       const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object' && 'Prompt' in parsed && 'Base Model' in parsed) {
+        const loras: LoraEntry[] = [];
+        for (let i = 1; i <= 5; i++) {
+          const entry = parsed[`LoRA ${i}`];
+          if (typeof entry === 'string' && entry.trim() && entry !== 'None') {
+            loras.push({ name: entry.trim() });
+          } else if (Array.isArray(entry) && typeof entry[0] === 'string' && entry[0] !== 'None') {
+            const w = Number(entry[1]);
+            loras.push({
+              name: entry[0].trim(),
+              modelStrength: Number.isFinite(w) ? w : undefined,
+            });
+          } else if (entry && typeof entry === 'object' && typeof entry.name === 'string' && entry.name !== 'None') {
+            const w = Number(entry.weight);
+            loras.push({
+              name: entry.name.trim(),
+              modelStrength: Number.isFinite(w) ? w : undefined,
+            });
+          }
+        }
+        let width = base.width ?? 0;
+        let height = base.height ?? 0;
+        if (Array.isArray(parsed['Resolution']) && parsed['Resolution'].length >= 2) {
+          width = width || Number(parsed['Resolution'][0]) || 0;
+          height = height || Number(parsed['Resolution'][1]) || 0;
+        }
+        return {
+          generator: 'fooocus',
+          format: base.format ?? 'png',
+          width,
+          height,
+          positivePrompt: String(parsed['Prompt'] ?? ''),
+          negativePrompt: String(parsed['Negative Prompt'] ?? ''),
+          models: parsed['Base Model'] ? [String(parsed['Base Model'])] : [],
+          loras,
+          sampler: parsed['Sampler'] ? String(parsed['Sampler']) : undefined,
+          scheduler: parsed['Scheduler'] ? String(parsed['Scheduler']) : undefined,
+          steps: parsed['Steps'] !== undefined ? Number(parsed['Steps']) : undefined,
+          cfgScale: parsed['Guidance Scale'] !== undefined ? Number(parsed['Guidance Scale']) : undefined,
+          seed: parsed['Seed'] !== undefined ? String(parsed['Seed']) : undefined,
+          hasWorkflow: false,
+          hasStealthMetadata: Boolean(base.hasStealthMetadata),
+          stealthMode: base.stealthMode,
+          rawParameters: text,
+          privacyFindings: base.privacyFindings ?? [],
+        };
+      }
       if (parsed.sui_image_params) {
         const p = parsed.sui_image_params;
         const models: string[] = p.model ? [String(p.model)] : [];
@@ -182,6 +229,32 @@ export function parseA1111Parameters(
   if (kv['Model']) models.push(kv['Model']);
 
   const loras = extractA1111Loras(positivePrompt, paramsLine);
+
+  // Parse Civitai resources JSON array (common in Forge / A1111 / Civitai-tagged outputs)
+  if (kv['Civitai resources']) {
+    try {
+      const resources = JSON.parse(kv['Civitai resources']);
+      if (Array.isArray(resources)) {
+        for (const r of resources) {
+          if (!r || typeof r !== 'object') continue;
+          const rType = String(r.type ?? '').toLowerCase();
+          const rName = r.modelName ? String(r.modelName).trim() : '';
+          if (!rName) continue;
+          if (rType === 'checkpoint' && models.length === 0) {
+            const ver = r.modelVersionName ? String(r.modelVersionName).trim() : '';
+            models.push(ver ? `${rName} (${ver})` : rName);
+          } else if (rType === 'lora') {
+            if (!loras.some((l) => l.name.toLowerCase() === rName.toLowerCase())) {
+              const w = typeof r.weight === 'number' ? r.weight : undefined;
+              loras.push({ name: rName, modelStrength: w });
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore malformed Civitai resources
+    }
+  }
 
   const num = (v?: string) => {
     if (!v) return undefined;

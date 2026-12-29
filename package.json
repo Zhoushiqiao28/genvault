@@ -1,7 +1,7 @@
 {
   "name": "genvault",
   "productName": "GenVault",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Local AI Asset Vault — Blazing-fast in-place manager, A/B parameter diff, burst triage, and lossless metadata sanitizer for ComfyUI, Stable Diffusion, FLUX, NovelAI, and AI video.",
   "author": "GenVault Studio",
   "license": "Proprietary",

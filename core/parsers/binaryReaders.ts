@@ -95,8 +95,10 @@ export function readPngChunks(buf: Buffer): RawBinaryExtract {
  * Minimal, rock-solid TIFF/EXIF IFD parser for AI metadata tags:
  * - 0x010E ImageDescription (ComfyUI WebP Workflow)
  * - 0x010F Make (ComfyUI WebP Prompt)
+ * - 0x0110 Model (Camera / Device Model)
  * - 0x0131 Software
  * - 0x8769 ExifIFDPointer -> 0x9286 UserComment (A1111/Forge JPEG & WebP)
+ * - 0x8825 GPSInfoIFDPointer -> GPS Latitude / Longitude coordinates
  */
 export function parseExifTiff(raw: Buffer): Record<string, string> {
   const out: Record<string, string> = {};
@@ -146,6 +148,75 @@ export function parseExifTiff(raw: Buffer): Record<string, string> {
     return slice.toString('utf8').replace(/\0+$/g, '');
   };
 
+  const readRationalTriplet = (slice: Buffer): number | undefined => {
+    if (slice.length < 24) return undefined;
+    const vals: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const off = k * 8;
+      const num = le ? slice.readUInt32LE(off) : slice.readUInt32BE(off);
+      const den = le ? slice.readUInt32LE(off + 4) : slice.readUInt32BE(off + 4);
+      if (den === 0) return undefined;
+      vals.push(num / den);
+    }
+    return vals[0] + vals[1] / 60 + vals[2] / 3600;
+  };
+
+  const readGpsIfd = (offset: number) => {
+    if (offset <= 0 || offset + 2 > buf.length) return;
+    const count = u16(offset);
+    let pos = offset + 2;
+    let latRef = '';
+    let lonRef = '';
+    let lat: number | undefined;
+    let lon: number | undefined;
+    let sawAnyGpsTag = false;
+
+    for (let i = 0; i < count; i++) {
+      if (pos + 12 > buf.length) break;
+      const tag = u16(pos);
+      const type = u16(pos + 2);
+      const valCount = u32(pos + 4);
+      const valueOffsetField = pos + 8;
+      const typeSizes: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1 };
+      const byteSize = (typeSizes[type] ?? 1) * valCount;
+      let valSlice: Buffer;
+      if (byteSize <= 4) {
+        valSlice = buf.subarray(valueOffsetField, valueOffsetField + byteSize);
+      } else {
+        const ptr = u32(valueOffsetField);
+        if (ptr + byteSize > buf.length) {
+          pos += 12;
+          continue;
+        }
+        valSlice = buf.subarray(ptr, ptr + byteSize);
+      }
+
+      if (tag === 0x0001) {
+        latRef = valSlice.toString('ascii').replace(/\0+/g, '').trim().toUpperCase();
+        sawAnyGpsTag = true;
+      } else if (tag === 0x0002 && type === 5) {
+        lat = readRationalTriplet(valSlice);
+        sawAnyGpsTag = true;
+      } else if (tag === 0x0003) {
+        lonRef = valSlice.toString('ascii').replace(/\0+/g, '').trim().toUpperCase();
+        sawAnyGpsTag = true;
+      } else if (tag === 0x0004 && type === 5) {
+        lon = readRationalTriplet(valSlice);
+        sawAnyGpsTag = true;
+      }
+
+      pos += 12;
+    }
+
+    if (lat !== undefined && lon !== undefined && (lat !== 0 || lon !== 0)) {
+      const ns = latRef === 'S' ? 'S' : 'N';
+      const ew = lonRef === 'W' ? 'W' : 'E';
+      out['GPSData'] = `${lat.toFixed(4)}° ${ns}, ${lon.toFixed(4)}° ${ew}`;
+    } else if (sawAnyGpsTag) {
+      out['GPSData'] = 'EXIF GPS Coordinates Embedded';
+    }
+  };
+
   const readIfd = (offset: number, depth = 0) => {
     if (depth > 2 || offset <= 0 || offset + 2 > buf.length) return;
     const count = u16(offset);
@@ -174,10 +245,15 @@ export function parseExifTiff(raw: Buffer): Record<string, string> {
       if (tag === 0x8769) {
         const subIfd = u32(valueOffsetField);
         readIfd(subIfd, depth + 1);
+      } else if (tag === 0x8825) {
+        const gpsIfd = u32(valueOffsetField);
+        readGpsIfd(gpsIfd);
       } else if (tag === 0x010e) {
         out['ImageDescription'] = valSlice.toString('utf8').replace(/\0+$/g, '');
       } else if (tag === 0x010f) {
         out['Make'] = valSlice.toString('utf8').replace(/\0+$/g, '');
+      } else if (tag === 0x0110) {
+        out['DeviceModel'] = valSlice.toString('utf8').replace(/\0+$/g, '');
       } else if (tag === 0x0131) {
         out['Software'] = valSlice.toString('utf8').replace(/\0+$/g, '');
       } else if (tag === 0x9286) {

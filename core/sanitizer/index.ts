@@ -233,6 +233,37 @@ export function stripMp4Buffer(buf: Buffer): { output: Buffer; strippedChunks: s
   return { output: out, strippedChunks };
 }
 
+function sanitizeFileSegment(raw: string, maxLen = 36): string {
+  const clean = raw
+    .replace(/\.[a-z0-9]+$/i, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return (clean || 'unknown').slice(0, maxLen);
+}
+
+async function resolveUniqueOutputPath(
+  dir: string,
+  baseStem: string,
+  ext: string,
+  sourcePath: string,
+): Promise<string> {
+  const sourceLower = path.resolve(sourcePath).toLowerCase();
+  let candidate = path.join(dir, `${baseStem}${ext}`);
+  if (path.resolve(candidate).toLowerCase() === sourceLower) {
+    throw new Error('Refusing to overwrite original file in-place. Choose a different output folder or suffix.');
+  }
+  for (let n = 2; n <= 999; n++) {
+    try {
+      await fs.access(candidate);
+      candidate = path.join(dir, `${baseStem}_${n}${ext}`);
+    } catch {
+      return candidate;
+    }
+  }
+  return path.join(dir, `${baseStem}_${Date.now()}${ext}`);
+}
+
 export async function sanitizeFileToDir(
   sourcePath: string,
   options: SanitizeOptions,
@@ -268,12 +299,26 @@ export async function sanitizeFileToDir(
   const ext = path.extname(sourcePath);
   const stem = path.basename(sourcePath, ext);
   const suffix = options.filenameSuffix ?? '';
-  const outputPath = path.join(targetDir, `${stem}${suffix}${ext}`);
+  const pattern = options.renamePattern ?? 'suffix';
+  let finalStem = `${stem}${suffix}`;
 
-  // Safety guard: never overwrite original file in-place!
-  if (path.resolve(outputPath).toLowerCase() === path.resolve(sourcePath).toLowerCase()) {
-    throw new Error('Refusing to overwrite original file in-place. Choose a different output folder or suffix.');
+  if (pattern !== 'suffix') {
+    const meta = await parseAssetBuffer(rawBuf, format, { checkStealthPng: false });
+    const safeSeed = sanitizeFileSegment(meta.seed ?? 'noseed', 20);
+    if (pattern === 'date_model_seed') {
+      const stat = await fs.stat(sourcePath).catch(() => null);
+      const dt = stat ? new Date(stat.mtimeMs) : new Date();
+      const yyyyMMdd = `${dt.getFullYear()}${String(dt.getMonth() + 1).padStart(2, '0')}${String(dt.getDate()).padStart(2, '0')}`;
+      const safeModel = sanitizeFileSegment(meta.models[0] ?? meta.generator ?? 'ai', 28);
+      finalStem = `${yyyyMMdd}_${safeModel}_${safeSeed}${suffix}`;
+    } else if (pattern === 'generator_seed') {
+      const safeGen = sanitizeFileSegment(meta.generator ?? 'ai', 16);
+      const shortOrig = sanitizeFileSegment(stem, 24);
+      finalStem = `${safeGen}_${safeSeed}_${shortOrig}${suffix}`;
+    }
   }
+
+  const outputPath = await resolveUniqueOutputPath(targetDir, finalStem, ext, sourcePath);
 
   let outputBuf: Buffer = rawBuf;
   let strippedChunks: string[] = [];

@@ -8,10 +8,10 @@ import {
   readPngChunks,
   readWebpChunks,
 } from './binaryReaders.js';
-import { parseA1111Parameters, parseNovelAIMetadata } from './a1111Parser.js';
 import { parseComfyPromptGraph, parseComfyWorkflowFallback } from './comfyParser.js';
 import { scanPrivacyText } from './privacyScanner.js';
 import { extractStealthPngFromRgba } from './stealthPng.js';
+import { extractExifPrivacyFindings, interpretTextMap } from './textInterpreter.js';
 
 export function detectFormat(filePath: string): MediaFormat | null {
   const ext = path.extname(filePath).toLowerCase();
@@ -24,162 +24,11 @@ export function detectFormat(filePath: string): MediaFormat | null {
   return null;
 }
 
-function tryNormalizeComfyPrefix(raw: string | undefined, prefix: string): string | undefined {
-  if (!raw) return undefined;
-  const trimmed = raw.trim();
-  const re = new RegExp(`^${prefix}\\s*:\\s*`, 'i');
-  const stripped = trimmed.replace(re, '').trim();
-  if (stripped.startsWith('{') && stripped.endsWith('}')) {
-    return stripped;
-  }
-  return undefined;
-}
-
-function interpretTextMap(
-  textMap: Record<string, string>,
-  format: MediaFormat,
-  width: number,
-  height: number,
-  rawChunks: string[],
-  hasStealthMetadata: boolean,
-  stealthMode: 'alpha' | 'rgb' | undefined,
-): ParsedMetadata {
-  // 1. Direct ComfyUI keys in PNG/MP4/WebP
-  let promptJson =
-    textMap['prompt'] ??
-    textMap['Prompt'] ??
-    tryNormalizeComfyPrefix(textMap['Make'], 'Prompt') ??
-    tryNormalizeComfyPrefix(textMap['ImageDescription'], 'Prompt');
-
-  let workflowJson =
-    textMap['workflow'] ??
-    textMap['Workflow'] ??
-    tryNormalizeComfyPrefix(textMap['ImageDescription'], 'Workflow') ??
-    tryNormalizeComfyPrefix(textMap['Make'], 'Workflow');
-
-  // Check MP4 comment JSON wrapper: { "prompt": ..., "workflow": ... }
-  if (!promptJson && !workflowJson && textMap['comment']) {
-    try {
-      const commentObj = JSON.parse(textMap['comment']);
-      if (commentObj && typeof commentObj === 'object') {
-        if (commentObj.prompt) {
-          promptJson =
-            typeof commentObj.prompt === 'string'
-              ? commentObj.prompt
-              : JSON.stringify(commentObj.prompt);
-        }
-        if (commentObj.workflow) {
-          workflowJson =
-            typeof commentObj.workflow === 'string'
-              ? commentObj.workflow
-              : JSON.stringify(commentObj.workflow);
-        }
-      }
-    } catch {
-      // not JSON
-    }
-  }
-
-  // Check EXIF UserComment for ComfyUI JSON or A1111 parameters
-  const userComment = textMap['UserComment'] ?? textMap['COM'];
-  if (!promptJson && !workflowJson && userComment) {
-    const trimmed = userComment.trim();
-    if (trimmed.startsWith('{')) {
-      try {
-        const obj = JSON.parse(trimmed);
-        if (obj.prompt || obj.workflow) {
-          if (obj.prompt) {
-            promptJson = typeof obj.prompt === 'string' ? obj.prompt : JSON.stringify(obj.prompt);
-          }
-          if (obj.workflow) {
-            workflowJson =
-              typeof obj.workflow === 'string' ? obj.workflow : JSON.stringify(obj.workflow);
-          }
-        } else if (Array.isArray(obj.nodes)) {
-          workflowJson = trimmed;
-        }
-      } catch {
-        // fall through to A1111
-      }
-    }
-  }
-
-  const base: Partial<ParsedMetadata> = {
-    format,
-    width,
-    height,
-    hasStealthMetadata,
-    stealthMode,
-    rawChunks,
-  };
-
-  if (promptJson) {
-    return parseComfyPromptGraph(promptJson, workflowJson, base);
-  }
-  if (workflowJson) {
-    return parseComfyWorkflowFallback(workflowJson, base);
-  }
-
-  // 2. NovelAI check
-  if (
-    textMap['Software']?.toLowerCase().includes('novelai') ||
-    (textMap['Comment'] && textMap['Comment'].includes('"uc"'))
-  ) {
-    return parseNovelAIMetadata(
-      textMap['Comment'] ?? '{}',
-      textMap['Description'],
-      textMap['Source'],
-      base,
-    );
-  }
-
-  // 3. Automatic1111 / Forge / SwarmUI / Fooocus
-  const params = textMap['parameters'] ?? textMap['Parameters'] ?? userComment;
-  if (params && params.trim()) {
-    return parseA1111Parameters(params, base);
-  }
-
-  // 4. Midjourney / generic Description
-  if (textMap['Description']) {
-    const isMJ = /--ar\s|--v\s|--stylize|--chaos|Job ID:/i.test(textMap['Description']);
-    return {
-      generator: isMJ ? 'midjourney' : 'unknown',
-      format,
-      width,
-      height,
-      positivePrompt: textMap['Description'],
-      negativePrompt: '',
-      models: isMJ ? ['Midjourney'] : [],
-      loras: [],
-      hasWorkflow: false,
-      hasStealthMetadata,
-      stealthMode,
-      rawParameters: textMap['Description'],
-      rawChunks,
-      privacyFindings: [],
-    };
-  }
-
-  return {
-    generator: 'unknown',
-    format,
-    width,
-    height,
-    positivePrompt: '',
-    negativePrompt: '',
-    models: [],
-    loras: [],
-    hasWorkflow: false,
-    hasStealthMetadata,
-    stealthMode,
-    rawChunks,
-    privacyFindings: [],
-  };
-}
-
 export interface ParseOptions {
   customKeywords?: string[];
   checkStealthPng?: boolean;
+  /** Skips full pixel RGBA decode on PNGs that already carry ComfyUI/non-NovelAI metadata during 50k+ bulk scans */
+  fastIndexMode?: boolean;
 }
 
 export async function parseAssetBuffer(
@@ -247,10 +96,21 @@ export async function parseAssetBuffer(
     textMap = res.textMap;
     rawChunks = res.chunkNames;
 
-    // Detect NovelAI / sd-webui Stealth PNG Info
-    if (options.checkStealthPng !== false && width > 0 && height > 0) {
+    // Detect NovelAI / sd-webui Stealth PNG Info (IHDR colorType 2 = RGB, 6 = RGBA)
+    const ihdrColorType = buf.length > 26 ? buf[25] : -1;
+    const isRgbOrRgba = ihdrColorType === 2 || ihdrColorType === 6;
+    const shouldCheckStealth =
+      options.checkStealthPng !== false &&
+      width > 0 &&
+      height > 0 &&
+      isRgbOrRgba &&
+      (!options.fastIndexMode ||
+        (!textMap['prompt'] && !textMap['workflow']) ||
+        /novelai|stealth/i.test(textMap['Software'] ?? ''));
+
+    if (shouldCheckStealth) {
       try {
-        const { data, info } = await sharp(buf)
+        const { data, info } = await sharp(buf, { failOn: 'none' })
           .ensureAlpha()
           .raw()
           .toBuffer({ resolveWithObject: true });
@@ -313,7 +173,7 @@ export async function parseAssetBuffer(
     stealthMode,
   );
 
-  // Collect all privacy findings across raw metadata & chunks
+  // Collect all privacy findings across raw metadata, chunks & EXIF GPS/device
   const findings: PrivacyFinding[] = [];
   if (hasStealthMetadata) {
     findings.push({
@@ -323,7 +183,9 @@ export async function parseAssetBuffer(
       severity: 'high',
     });
   }
+  findings.push(...extractExifPrivacyFindings(textMap));
   for (const [key, val] of Object.entries(textMap)) {
+    if (key === 'GPSData' || key === 'DeviceModel') continue;
     findings.push(...scanPrivacyText(val, key, customKeywords));
   }
   parsed.privacyFindings = findings;

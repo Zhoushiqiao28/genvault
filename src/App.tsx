@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   CopyCheck,
   Crown,
+  FileSpreadsheet,
   FolderOpen,
   GitCompareArrows,
   Globe,
   Grid2x2,
+  Lock,
+  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -58,7 +62,7 @@ const DEFAULT_FILTER: SearchFilter = {
 
 export const App: React.FC = () => {
   const [lang, setLang] = useState<Lang>('ja');
-  const [version, setVersion] = useState('1.3.0');
+  const [version, setVersion] = useState('1.4.0');
   const [license, setLicense] = useState<LicenseStatus>({
     isPro: false,
     plan: 'free',
@@ -70,9 +74,12 @@ export const App: React.FC = () => {
     setLicenseReason(reason);
     setLicenseOpen(true);
   }, []);
-  const [checkoutUrl, setCheckoutUrl] = useState('https://genvault.itatail.com/#pricing');
+  const [checkoutUrl, setCheckoutUrl] = useState('https://buy.polar.sh/polar_cl_DnVMAWz8ROfLPAbjn1X9dbu3NHB9JJoQ8PLLt3KbyOs');
   const [customKeywords, setCustomKeywords] = useState<string[]>([]);
   const [lastOutputDir, setLastOutputDir] = useState('');
+  const [recentFolders, setRecentFolders] = useState<string[]>([]);
+  const [recentsOpen, setRecentsOpen] = useState(false);
+  const [dragOverlay, setDragOverlay] = useState(false);
 
   const [folderPath, setFolderPath] = useState('');
   const [allAssets, setAllAssets] = useState<AssetRecord[]>([]);
@@ -134,6 +141,7 @@ export const App: React.FC = () => {
       setLang(info.language);
       setCustomKeywords(info.customKeywords);
       setLastOutputDir(info.lastOutputDir || '');
+      setRecentFolders(info.recentFolders || []);
       setSensitivity(info.burstSensitivity || 'balanced');
       if (info.checkoutUrl) setCheckoutUrl(info.checkoutUrl);
       if (info.lastFolder) {
@@ -174,6 +182,7 @@ export const App: React.FC = () => {
       setStats(res.stats);
       setBurstGroups(res.burstGroups);
       setLicense(res.license);
+      if (res.recentFolders) setRecentFolders(res.recentFolders);
       setSelectedIds([]);
       setActiveId(res.assets[0]?.id ?? null);
     } finally {
@@ -198,6 +207,7 @@ export const App: React.FC = () => {
       setStats(res.stats);
       setBurstGroups(res.burstGroups);
       setLicense(res.license);
+      if (res.recentFolders) setRecentFolders(res.recentFolders);
       setSelectedIds([]);
       setActiveId(res.assets[0]?.id ?? null);
     } finally {
@@ -291,6 +301,57 @@ export const App: React.FC = () => {
       pushToast('info', t('toast.copiedText', { label }));
     },
     [t, pushToast],
+  );
+
+  const handleCopyWorkflow = useCallback(
+    async (id: string) => {
+      const raw = (await window.genvault?.getRawWorkflow(id)) ?? '';
+      if (!raw) return;
+      await navigator.clipboard.writeText(raw);
+      pushToast('info', t('toast.copiedText', { label: 'Workflow JSON' }));
+    },
+    [t, pushToast],
+  );
+
+  const handleExportCatalog = useCallback(
+    async (fmt: 'csv' | 'json') => {
+      const targets = selectedIds.length > 0 ? selectedIds : visibleAssets.map((a) => a.id);
+      if (!license.isPro) {
+        openLicenseModal(t('license.contextExport', { n: targets.length }));
+        return;
+      }
+      if (targets.length === 0) return;
+      const res = await window.genvault?.exportCatalog(targets, fmt);
+      if (res?.ok && res.count !== undefined) {
+        pushToast('success', t('toast.exportedCatalog', { n: res.count, fmt: fmt.toUpperCase() }));
+      }
+    },
+    [license.isPro, selectedIds, visibleAssets, openLicenseModal, t, pushToast],
+  );
+
+  const handleRootDrop = useCallback(
+    async (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setDragOverlay(false);
+      const api = window.genvault;
+      if (!api || !e.dataTransfer.files.length) return;
+      const file = e.dataTransfer.files[0];
+      let droppedPath = '';
+      try {
+        droppedPath = api.getPathForFile(file);
+      } catch {
+        return;
+      }
+      if (!droppedPath) return;
+      const resolved = await api.resolveDropPath(droppedPath);
+      if (!resolved) return;
+      // Guard against self-drop when dragging cards inside the same open vault
+      if (folderPath && resolved.folderPath.toLowerCase() === folderPath.toLowerCase()) {
+        return;
+      }
+      await loadFolder(resolved.folderPath);
+    },
+    [folderPath],
   );
 
   const handleFindSimilar = useCallback((id: string) => {
@@ -497,11 +558,32 @@ export const App: React.FC = () => {
   }, [viewMode, allAssets, visibleAssets]);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0b0e14] text-slate-100 overflow-hidden">
+    <div
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragOverlay(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOverlay(false);
+      }}
+      onDrop={handleRootDrop}
+      className="h-screen w-screen flex flex-col bg-[#0b0e14] text-slate-100 overflow-hidden relative"
+    >
+      {dragOverlay && (
+        <div className="pointer-events-none fixed inset-0 z-[90] bg-indigo-950/75 backdrop-blur-sm border-4 border-dashed border-indigo-400 flex items-center justify-center">
+          <div className="px-6 py-4 rounded-2xl bg-[#0f1420] border border-indigo-400/50 text-sm font-bold text-indigo-100 flex items-center gap-2.5 shadow-2xl">
+            <FolderOpen className="w-5 h-5 text-indigo-300" />
+            {t('grid.dropOpenFolder')}
+          </div>
+        </div>
+      )}
+
       {/* Top Studio Bar */}
       <header className="h-13 shrink-0 border-b border-white/[0.08] bg-[#0f141f] px-4 flex items-center justify-between gap-3">
-        {/* Brand + Open Folder */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Brand + Open Folder + Recent + Rescan */}
+        <div className="flex items-center gap-2 shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center shadow-md shadow-indigo-950">
               <Sparkles className="w-4 h-4 text-slate-950 stroke-[2.5]" />
@@ -518,13 +600,60 @@ export const App: React.FC = () => {
             </span>
           </div>
 
-          <button
-            onClick={handlePickAndOpenFolder}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-            {t('btn.openFolder')}
-          </button>
+          <div className="relative flex items-center">
+            <button
+              onClick={handlePickAndOpenFolder}
+              className={`px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                recentFolders.length > 0 ? 'rounded-l-lg' : 'rounded-lg'
+              }`}
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              {t('btn.openFolder')}
+            </button>
+            {recentFolders.length > 0 && (
+              <button
+                onClick={() => setRecentsOpen((v) => !v)}
+                title={t('btn.recentFolders')}
+                className="px-1.5 py-1.5 rounded-r-lg bg-indigo-700 hover:bg-indigo-500 border-l border-white/15 text-white cursor-pointer"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {recentsOpen && recentFolders.length > 0 && (
+              <div
+                onMouseLeave={() => setRecentsOpen(false)}
+                className="absolute left-0 top-10 z-50 w-80 rounded-xl bg-[#131926] border border-white/[0.12] shadow-2xl py-1.5"
+              >
+                <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  {t('btn.recentFolders')}
+                </div>
+                {recentFolders.map((rf) => (
+                  <button
+                    key={rf}
+                    onClick={() => {
+                      setRecentsOpen(false);
+                      loadFolder(rf);
+                    }}
+                    title={rf}
+                    className="w-full px-3 py-1.5 text-left text-[11px] font-mono text-slate-200 hover:bg-indigo-600/30 truncate cursor-pointer"
+                  >
+                    {rf}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {folderPath && (
+            <button
+              onClick={() => loadFolder(folderPath)}
+              disabled={loading}
+              title={t('btn.rescan')}
+              className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 text-slate-200 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          )}
 
           {!folderPath && (
             <button
@@ -573,6 +702,18 @@ export const App: React.FC = () => {
               );
             })}
           </nav>
+
+          {allAssets.length > 0 && (
+            <button
+              onClick={() => handleExportCatalog('csv')}
+              title={t('btn.exportCsv')}
+              className="px-2 py-1.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              {!license.isPro && <Lock className="w-3 h-3 text-amber-400" />}
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">CSV</span>
+            </button>
+          )}
 
           <button
             onClick={toggleLanguage}
@@ -1027,6 +1168,7 @@ export const App: React.FC = () => {
           if (compareIdA && compareIdA !== id) setActiveTab('compare');
         }}
         onCopyText={handleCopyText}
+        onCopyWorkflow={handleCopyWorkflow}
         onReveal={(fp) => window.genvault?.revealInExplorer(fp)}
         onTrash={(id) => handleTrashIds([id])}
       />

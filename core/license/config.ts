@@ -6,7 +6,7 @@
  * Google AdSense unit is ready, paste the public IDs/URLs here and rebuild.
  */
 export const GENVAULT_CONFIG = {
-  appVersion: '1.3.0',
+  appVersion: '1.4.0',
   webAppUrl: 'https://genvault.itatail.com',
   blogUrl: 'https://itatail.com',
   githubRepoUrl: 'https://github.com/Zhoushiqiao28/genvault',

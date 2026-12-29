@@ -43,7 +43,7 @@ function collectTextFromNode(
   const ct = node.class_type ?? '';
   const inputs = node.inputs;
 
-  // Direct text fields on CLIP / Prompt / Flux / SDXL / String nodes
+  // Direct text fields on CLIP / Prompt / Flux / SDXL / String / Wildcard / WanVideo nodes
   const textKeys = [
     'text',
     'text_g',
@@ -51,6 +51,9 @@ function collectTextFromNode(
     'clip_l',
     't5xxl',
     'prompt',
+    'positive_prompt',
+    'negative_prompt',
+    'wildcard_text',
     'populated_text',
     'string',
     'value',
@@ -185,9 +188,9 @@ export function parseComfyPromptGraph(
       }
     }
 
-    // Checkpoint / UNET / Diffusion models
-    if (/CheckpointLoader|UNETLoader|UnetLoader|DiffusionModelLoader|ModelLoader/i.test(ct)) {
-      const mName = inp.ckpt_name ?? inp.unet_name ?? inp.model_name;
+    // Checkpoint / UNET / GGUF / Diffusion / WanVideo models
+    if (/CheckpointLoader|UNETLoader|UnetLoader|UnetLoaderGGUF|DiffusionModelLoader|ModelLoader|WanVideoModelLoader|HyVideoModelLoader/i.test(ct)) {
+      const mName = inp.ckpt_name ?? inp.unet_name ?? inp.model_name ?? inp.model;
       if (typeof mName === 'string' && mName.trim()) {
         modelSet.add(cleanFileName(mName.trim()));
       }
@@ -198,14 +201,20 @@ export function parseComfyPromptGraph(
       vae = cleanFileName(inp.vae_name.trim());
     }
 
-    // Standard LoRA loaders
-    if (/LoraLoader/i.test(ct) && typeof inp.lora_name === 'string' && inp.lora_name !== 'None') {
-      const name = cleanFileName(inp.lora_name.trim());
-      loraMap.set(name.toLowerCase(), {
-        name,
-        modelStrength: typeof inp.strength_model === 'number' ? inp.strength_model : undefined,
-        clipStrength: typeof inp.strength_clip === 'number' ? inp.strength_clip : undefined,
-      });
+    // Standard LoRA loaders + LoraLoaderModelOnly + BlockWeight + WanVideo / HyVideo LoRAs
+    if (
+      /LoraLoader|LoraLoaderModelOnly|LoraLoaderBlockWeight|WanVideoLoraSelect|HyVideoLoraSelect/i.test(ct)
+    ) {
+      const lRaw = inp.lora_name ?? inp.lora;
+      if (typeof lRaw === 'string' && lRaw.trim() && lRaw !== 'None') {
+        const name = cleanFileName(lRaw.trim());
+        const rawStrength = inp.strength_model ?? inp.strength;
+        loraMap.set(name.toLowerCase(), {
+          name,
+          modelStrength: typeof rawStrength === 'number' ? rawStrength : undefined,
+          clipStrength: typeof inp.strength_clip === 'number' ? inp.strength_clip : undefined,
+        });
+      }
     }
 
     // rgthree Power Lora Loader (super common in real ComfyUI workflows!)
@@ -253,12 +262,22 @@ export function parseComfyPromptGraph(
   if (positiveParts.length === 0) {
     for (const [, node] of entries) {
       if (!node || !node.class_type || !node.inputs) continue;
-      if (/CLIPTextEncode/i.test(node.class_type)) {
-        const txt = node.inputs.text ?? node.inputs.t5xxl ?? node.inputs.clip_l;
-        if (typeof txt === 'string' && txt.trim()) {
+      if (/CLIPTextEncode|WanVideoTextEncode|ImpactWildcardProcessor|PrimitiveStringMultiline/i.test(node.class_type)) {
+        const posCand =
+          node.inputs.positive_prompt ??
+          node.inputs.populated_text ??
+          node.inputs.text ??
+          node.inputs.t5xxl ??
+          node.inputs.clip_l ??
+          node.inputs.wildcard_text;
+        const negCand = node.inputs.negative_prompt;
+        if (typeof negCand === 'string' && negCand.trim()) {
+          negativeParts.push(negCand.trim());
+        }
+        if (typeof posCand === 'string' && posCand.trim()) {
           const title = (node._meta?.title ?? '').toLowerCase();
-          if (title.includes('neg')) negativeParts.push(txt.trim());
-          else positiveParts.push(txt.trim());
+          if (title.includes('neg')) negativeParts.push(posCand.trim());
+          else positiveParts.push(posCand.trim());
         }
       }
     }
@@ -343,10 +362,27 @@ export function parseComfyWorkflowFallback(
       inputs: inputObj,
     });
 
-    if (/CheckpointLoader|UNETLoader|UnetLoader/i.test(n.type) && typeof vals[0] === 'string') {
+    if (/CheckpointLoader|UNETLoader|UnetLoader|UnetLoaderGGUF|WanVideoModelLoader/i.test(n.type) && typeof vals[0] === 'string') {
       models.add(cleanFileName(vals[0]));
     }
-    if (/LoraLoader/i.test(n.type) && typeof vals[0] === 'string' && vals[0] !== 'None') {
+    if (/Power Lora Loader/i.test(n.type)) {
+      for (const v of vals) {
+        if (v && typeof v === 'object' && !Array.isArray(v)) {
+          const obj = v as { on?: boolean; lora?: string; strength?: number };
+          if (obj.on !== false && typeof obj.lora === 'string' && obj.lora && obj.lora !== 'None') {
+            loras.push({
+              name: cleanFileName(obj.lora),
+              modelStrength: typeof obj.strength === 'number' ? obj.strength : undefined,
+            });
+          }
+        }
+      }
+    } else if (/LoraLoaderModelOnly|WanVideoLoraSelect/i.test(n.type) && typeof vals[0] === 'string' && vals[0] !== 'None') {
+      loras.push({
+        name: cleanFileName(vals[0]),
+        modelStrength: typeof vals[1] === 'number' ? vals[1] : undefined,
+      });
+    } else if (/LoraLoader/i.test(n.type) && typeof vals[0] === 'string' && vals[0] !== 'None') {
       loras.push({
         name: cleanFileName(vals[0]),
         modelStrength: typeof vals[1] === 'number' ? vals[1] : undefined,

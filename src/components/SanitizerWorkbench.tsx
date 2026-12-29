@@ -50,6 +50,7 @@ export const SanitizerWorkbench: React.FC<SanitizerWorkbenchProps> = ({
   const [sanitizeJsonPaths, setSanitizeJsonPaths] = useState(true);
   const [preserveSubfolders, setPreserveSubfolders] = useState(true);
   const [suffix, setSuffix] = useState('_clean');
+  const [renamePattern, setRenamePattern] = useState<'suffix' | 'date_model_seed' | 'generator_seed'>('suffix');
   const [kwInput, setKwInput] = useState(customKeywords.join(', '));
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<SanitizeResult[]>([]);
@@ -92,6 +93,7 @@ export const SanitizerWorkbench: React.FC<SanitizerWorkbenchProps> = ({
         customKeywords: kws,
         preserveSubfolders,
         filenameSuffix: suffix,
+        renamePattern: isPro ? renamePattern : 'suffix',
       });
       if (res) setResults(res);
     } catch (e) {
@@ -234,8 +236,30 @@ export const SanitizerWorkbench: React.FC<SanitizerWorkbenchProps> = ({
             </label>
           </div>
 
-          {/* Suffix + Custom NG Keywords */}
+          {/* Naming Pattern + Suffix + Custom NG Keywords */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="text-[11px] font-medium text-slate-400 flex items-center gap-1 mb-1">
+                {!isPro && <Lock className="w-3 h-3 text-amber-400" />}
+                {t('sanitizer.renamePattern')}
+              </label>
+              <select
+                value={renamePattern}
+                onChange={(e) => {
+                  const next = e.target.value as 'suffix' | 'date_model_seed' | 'generator_seed';
+                  if (next !== 'suffix' && !isPro) {
+                    onOpenLicense(t('license.contextRename'));
+                    return;
+                  }
+                  setRenamePattern(next);
+                }}
+                className="w-full bg-[#0b0e14] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-slate-200"
+              >
+                <option value="suffix">{t('sanitizer.renameSuffix')}</option>
+                <option value="date_model_seed">{t('sanitizer.renameDateModelSeed')}</option>
+                <option value="generator_seed">{t('sanitizer.renameGenSeed')}</option>
+              </select>
+            </div>
             <div>
               <label className="text-[11px] font-medium text-slate-400 block mb-1">
                 {t('sanitizer.suffix')}
@@ -247,7 +271,7 @@ export const SanitizerWorkbench: React.FC<SanitizerWorkbenchProps> = ({
                 className="w-full bg-[#0b0e14] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs font-mono text-slate-200"
               />
             </div>
-            <div className="md:col-span-2">
+            <div>
               <label className="text-[11px] font-medium text-slate-400 flex items-center gap-1 mb-1">
                 {!isPro && <Lock className="w-3 h-3 text-amber-400" />}
                 {t('sanitizer.customKeywords')}
@@ -258,11 +282,11 @@ export const SanitizerWorkbench: React.FC<SanitizerWorkbenchProps> = ({
                   value={kwInput}
                   onChange={(e) => setKwInput(e.target.value)}
                   placeholder="TaroYamada, ClientProjectX"
-                  className="flex-1 bg-[#0b0e14] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs font-mono text-slate-200"
+                  className="flex-1 min-w-0 bg-[#0b0e14] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs font-mono text-slate-200"
                 />
                 <button
                   onClick={handleSaveKeywords}
-                  className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 cursor-pointer shrink-0"
                 >
                   {t('sanitizer.saveRescan')}
                 </button>

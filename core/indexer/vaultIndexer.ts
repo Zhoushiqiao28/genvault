@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import sharp from 'sharp';
 import type {
   AssetRecord,
   BurstGroup,
@@ -11,13 +10,11 @@ import type {
 } from '../types.js';
 import {
   buildBurstGroups,
-  computeColorSignature,
-  computeDHash,
-  computeFileSha256,
+  computeImageSignaturesAndThumb,
   findSimilarAssets,
 } from '../hash/dhash.js';
 import type { StoredPolarLicense } from '../license/polarLicense.js';
-import { detectFormat, parseAssetFile } from '../parsers/index.js';
+import { detectFormat, parseAssetBuffer, parseAssetFile } from '../parsers/index.js';
 
 export interface PersistedUserState {
   ratings: Record<string, number>;
@@ -29,6 +26,7 @@ export interface PersistedUserState {
   polarLicense?: StoredPolarLicense;
   language?: 'ja' | 'en';
   lastFolder?: string;
+  recentFolders?: string[];
   lastOutputDir?: string;
   burstSensitivity?: BurstSensitivity;
 }
@@ -48,7 +46,17 @@ interface CacheFileSchema {
   userState: PersistedUserState;
 }
 
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
+
+function slimMetadata(m: AssetRecord['metadata']): AssetRecord['metadata'] {
+  return {
+    ...m,
+    rawWorkflowJson: undefined,
+    rawPromptJson: undefined,
+    rawParameters: undefined,
+    comfyNodes: undefined,
+  };
+}
 
 export function makeAssetId(filePath: string): string {
   return crypto
@@ -100,6 +108,7 @@ export class VaultIndexer {
     tags: {},
     customKeywords: [],
     language: 'ja',
+    recentFolders: [],
     burstSensitivity: 'balanced',
   };
   private rootFolder = '';
@@ -129,6 +138,7 @@ export class VaultIndexer {
           polarLicense: parsed.userState.polarLicense,
           language: parsed.userState.language ?? 'ja',
           lastFolder: parsed.userState.lastFolder,
+          recentFolders: parsed.userState.recentFolders ?? [],
           lastOutputDir: parsed.userState.lastOutputDir,
           burstSensitivity: parsed.userState.burstSensitivity ?? 'balanced',
         };
@@ -180,6 +190,7 @@ export class VaultIndexer {
 
     const allFiles = await collectFilesRecursive(this.rootFolder);
     this.totalDiscovered = allFiles.length;
+    const fastIndexMode = this.totalDiscovered > 500;
 
     // Free Edition indexes unlimited files so heavy users can test 50,000+ file folders freely
     const filesToIndex = allFiles;
@@ -193,7 +204,7 @@ export class VaultIndexer {
       while (cursor < filesToIndex.length) {
         const idx = cursor++;
         const filePath = filesToIndex[idx];
-        await this.indexSingleFile(filePath, generateThumbs, checkStealthPng);
+        await this.indexSingleFile(filePath, generateThumbs, checkStealthPng, fastIndexMode);
         completed++;
         if (onProgress && (completed % 15 === 0 || completed === filesToIndex.length)) {
           onProgress(completed, filesToIndex.length);
@@ -205,6 +216,10 @@ export class VaultIndexer {
 
     this.recomputeBurstGroups();
     this.userState.lastFolder = this.rootFolder;
+    const prevRecents = (this.userState.recentFolders ?? []).filter(
+      (p) => path.resolve(p).toLowerCase() !== this.rootFolder.toLowerCase(),
+    );
+    this.userState.recentFolders = [this.rootFolder, ...prevRecents].slice(0, 8);
     await this.saveCache();
 
     return {
@@ -218,6 +233,7 @@ export class VaultIndexer {
     filePath: string,
     generateThumb = true,
     checkStealthPng = true,
+    fastIndexMode = false,
   ): Promise<AssetRecord | null> {
     const format = detectFormat(filePath);
     if (!format) return null;
@@ -237,6 +253,20 @@ export class VaultIndexer {
     let dhash: string | undefined;
     let contentHash: string | undefined;
     let colorSig: string | undefined;
+    let thumbUrl: string | undefined;
+
+    const isStill = format === 'png' || format === 'webp' || format === 'jpeg';
+    const thumbPath = path.join(this.thumbDirPath, `${id}.webp`);
+    let thumbExists = false;
+    if (generateThumb && isStill) {
+      try {
+        await fs.access(thumbPath);
+        thumbExists = true;
+        thumbUrl = `gv-thumb://${id}.webp`;
+      } catch {
+        thumbExists = false;
+      }
+    }
 
     if (
       cached &&
@@ -244,26 +274,63 @@ export class VaultIndexer {
       cached.sizeBytes === stat.size &&
       this.userState.customKeywords.length === 0
     ) {
-      metadata = cached.metadata;
+      metadata = slimMetadata(cached.metadata);
       dhash = cached.dhash;
       contentHash = cached.contentHash;
       colorSig = cached.colorSig;
+
+      // Only read disk if a missing signature or thumbnail needs backfill
+      const needThumb = generateThumb && isStill && !thumbExists;
+      const needSigs = isStill && (!dhash || !colorSig);
+      const needHash = !contentHash && format !== 'json';
+      if (needThumb || needSigs || needHash) {
+        try {
+          const buf = await fs.readFile(filePath);
+          if (needHash) {
+            contentHash = crypto.createHash('sha256').update(buf).digest('hex');
+          }
+          if (needSigs || needThumb) {
+            const sigRes = await computeImageSignaturesAndThumb(buf, needThumb ? thumbPath : undefined);
+            if (!dhash && sigRes.dhash) dhash = sigRes.dhash;
+            if (!colorSig && sigRes.colorSig) colorSig = sigRes.colorSig;
+            if (sigRes.thumbWritten) thumbUrl = `gv-thumb://${id}.webp`;
+          }
+          this.cacheEntries[cacheKey] = {
+            mtimeMs: stat.mtimeMs,
+            sizeBytes: stat.size,
+            metadata,
+            dhash,
+            contentHash,
+            colorSig,
+          };
+        } catch {
+          // ignore unreadable file during backfill
+        }
+      }
     } else {
+      let buf: Buffer;
       try {
-        metadata = await parseAssetFile(filePath, {
+        buf = await fs.readFile(filePath);
+        const fullMeta = await parseAssetBuffer(buf, format, {
           customKeywords: this.userState.customKeywords,
           checkStealthPng,
+          fastIndexMode,
         });
+        metadata = slimMetadata(fullMeta);
       } catch {
         return null;
       }
 
-      if (format === 'png' || format === 'webp' || format === 'jpeg') {
-        dhash = await computeDHash(filePath);
-        colorSig = await computeColorSignature(filePath);
-      }
       if (format !== 'json') {
-        contentHash = await computeFileSha256(filePath);
+        contentHash = crypto.createHash('sha256').update(buf).digest('hex');
+      }
+
+      if (isStill) {
+        const needThumb = generateThumb && !thumbExists;
+        const sigRes = await computeImageSignaturesAndThumb(buf, needThumb ? thumbPath : undefined);
+        dhash = sigRes.dhash;
+        colorSig = sigRes.colorSig;
+        if (sigRes.thumbWritten) thumbUrl = `gv-thumb://${id}.webp`;
       }
 
       this.cacheEntries[cacheKey] = {
@@ -274,39 +341,6 @@ export class VaultIndexer {
         contentHash,
         colorSig,
       };
-    }
-
-    // Backfill contentHash if an older partial cache entry lacked it
-    if (!contentHash && format !== 'json') {
-      contentHash = await computeFileSha256(filePath);
-      if (this.cacheEntries[cacheKey]) {
-        this.cacheEntries[cacheKey].contentHash = contentHash;
-      }
-    }
-    if (!colorSig && (format === 'png' || format === 'webp' || format === 'jpeg')) {
-      colorSig = await computeColorSignature(filePath);
-      if (this.cacheEntries[cacheKey]) {
-        this.cacheEntries[cacheKey].colorSig = colorSig;
-      }
-    }
-
-    let thumbUrl: string | undefined;
-    if (generateThumb && (format === 'png' || format === 'webp' || format === 'jpeg')) {
-      const thumbPath = path.join(this.thumbDirPath, `${id}.webp`);
-      try {
-        await fs.access(thumbPath);
-        thumbUrl = `gv-thumb://${id}.webp`;
-      } catch {
-        try {
-          await sharp(filePath)
-            .resize(360, 360, { fit: 'inside', withoutEnlargement: true })
-            .webp({ quality: 80 })
-            .toFile(thumbPath);
-          thumbUrl = `gv-thumb://${id}.webp`;
-        } catch {
-          thumbUrl = undefined;
-        }
-      }
     }
 
     const dirPath = path.dirname(filePath);
@@ -334,6 +368,23 @@ export class VaultIndexer {
 
     this.assets.set(id, record);
     return record;
+  }
+
+  /**
+   * Lazily reads & parses full metadata (including rawWorkflowJson, rawPromptJson, comfyNodes)
+   * on-demand for A/B node diffs and workflow inspection without bloating cache.json.
+   */
+  async getFullAssetMetadata(id: string): Promise<AssetRecord['metadata'] | null> {
+    const rec = this.assets.get(id);
+    if (!rec) return null;
+    try {
+      return await parseAssetFile(rec.filePath, {
+        customKeywords: this.userState.customKeywords,
+        checkStealthPng: false,
+      });
+    } catch {
+      return rec.metadata;
+    }
   }
 
   removeAsset(filePath: string): string | null {

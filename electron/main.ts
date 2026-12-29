@@ -156,15 +156,18 @@ function createWindow() {
         };
         await sleep(900);
 
-        // 1. Activate Pro key if provided so all views (A/B Diff + Bursts + Batch Sanitizer) are verified
+        const qaLang = process.env.GENVAULT_QA_LANG === 'en' ? 'en' : 'ja';
+        await indexer.updateUserState({ language: qaLang });
+
+        // 1. Activate Pro key if provided, otherwise reload to apply QA language
         if (qaProKey) {
           await win.webContents.executeJavaScript(`window.genvault.activateLicense(${JSON.stringify(qaProKey)})`);
-          await new Promise<void>((resolve) => {
-            win.webContents.once('did-finish-load', () => resolve());
-            win.webContents.reload();
-          });
-          await sleep(900);
         }
+        await new Promise<void>((resolve) => {
+          win.webContents.once('did-finish-load', () => resolve());
+          win.webContents.reload();
+        });
+        await sleep(900);
 
         // 2. Click "Load Demo Vault"
         await win.webContents.executeJavaScript(`
@@ -176,8 +179,8 @@ function createWindow() {
         `);
         await sleep(1800);
 
-        // Capture Screen 1: Library (Stacked Default View) + Inspector (Japanese)
-        await snap('screen_1_library_ja.png');
+        // Capture Screen 1: Library (Stacked Default View) + Inspector
+        await snap(`screen_1_library_${qaLang}.png`);
 
         // 3. Switch to Duplicates & Bursts Group View
         await win.webContents.executeJavaScript(`
@@ -190,7 +193,7 @@ function createWindow() {
         await sleep(500);
 
         // Capture Screen 2: Horizontal Duplicate & Burst Group Rows View
-        await snap('screen_2_duplicates_ja.png');
+        await snap(`screen_2_duplicates_${qaLang}.png`);
 
         // 4. Switch back to Library & open Quick Lightbox (Space) on portrait cyber elf
         await win.webContents.executeJavaScript(`
@@ -211,7 +214,7 @@ function createWindow() {
         await sleep(500);
 
         // Capture Screen 3: Quick Lightbox Loupe
-        await snap('screen_3_lightbox_ja.png');
+        await snap(`screen_3_lightbox_${qaLang}.png`);
 
         // Close Lightbox & open A/B Compare Diff between cyber_rooftop_0001 and variantB_golden
         await win.webContents.executeJavaScript(`
@@ -238,7 +241,7 @@ function createWindow() {
         await sleep(600);
 
         // Capture Screen 4: A/B Sync Zoom + Filmstrip + Parameter & ComfyUI Node Diff
-        await snap('screen_4_compare_diff_ja.png');
+        await snap(`screen_4_compare_diff_${qaLang}.png`);
 
         // 5. Open Privacy & Sanitizer Workbench
         await win.webContents.executeJavaScript(`
@@ -251,7 +254,7 @@ function createWindow() {
         await sleep(500);
 
         // Capture Screen 5: Privacy Audit & Lossless Sanitizer
-        await snap('screen_5_sanitizer_ja.png');
+        await snap(`screen_5_sanitizer_${qaLang}.png`);
 
         const report = {
           ok: consoleErrors.length === 0,
@@ -322,6 +325,7 @@ function registerIpc() {
       language: userState.language ?? 'ja',
       customKeywords: userState.customKeywords ?? [],
       lastFolder: userState.lastFolder ?? '',
+      recentFolders: userState.recentFolders ?? [],
       lastOutputDir: userState.lastOutputDir ?? '',
       burstSensitivity: userState.burstSensitivity ?? 'balanced',
       checkoutUrl: GENVAULT_CONFIG.polarCheckoutUrl,
@@ -349,6 +353,7 @@ function registerIpc() {
     return {
       folderPath,
       ...result,
+      recentFolders: indexer.getUserState().recentFolders ?? [],
       license: licenseStatus,
     };
   });
@@ -388,6 +393,7 @@ function registerIpc() {
     return {
       folderPath: demoDir,
       ...result,
+      recentFolders: indexer.getUserState().recentFolders ?? [],
       license: licenseStatus,
     };
   });
@@ -430,11 +436,124 @@ function registerIpc() {
     };
   });
 
-  ipcMain.handle('vault:compare', (_evt, idA: string, idB: string) => {
-    const a = indexer.getAssetById(idA);
-    const b = indexer.getAssetById(idB);
-    if (!a || !b) return null;
-    return compareMetadata(a.metadata, b.metadata);
+  ipcMain.handle('vault:compare', async (_evt, idA: string, idB: string) => {
+    const [metaA, metaB] = await Promise.all([
+      indexer.getFullAssetMetadata(idA),
+      indexer.getFullAssetMetadata(idB),
+    ]);
+    if (!metaA || !metaB) return null;
+    return compareMetadata(metaA, metaB);
+  });
+
+  ipcMain.handle('vault:getRawWorkflow', async (_evt, id: string) => {
+    const full = await indexer.getFullAssetMetadata(id);
+    if (!full) return '';
+    return full.rawWorkflowJson || full.rawPromptJson || full.rawParameters || '';
+  });
+
+  ipcMain.handle('vault:resolveDropPath', async (_evt, droppedPath: string) => {
+    if (!droppedPath) return null;
+    try {
+      const st = await fs.stat(droppedPath);
+      if (st.isDirectory()) {
+        return { folderPath: droppedPath };
+      }
+      if (st.isFile() && detectFormat(droppedPath)) {
+        return { folderPath: path.dirname(droppedPath), filePath: droppedPath };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+
+  ipcMain.handle('vault:exportCatalog', async (_evt, ids: string[], format: 'csv' | 'json') => {
+    if (!licenseStatus.isPro) {
+      throw new Error('PRO_REQUIRED_EXPORT_CATALOG');
+    }
+    if (!mainWindow) return { ok: false, canceled: true };
+    const defaultName = format === 'csv' ? 'genvault-catalog.csv' : 'genvault-catalog.json';
+    const saveRes = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: defaultName,
+      filters:
+        format === 'csv'
+          ? [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
+          : [{ name: 'JSON Catalog', extensions: ['json'] }],
+    });
+    if (saveRes.canceled || !saveRes.filePath) {
+      return { ok: false, canceled: true };
+    }
+
+    const targets = ids
+      .map((id) => indexer.getAssetById(id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a));
+
+    const rows = targets.map((a) => ({
+      fileName: a.fileName,
+      relativeDir: a.relativeDir,
+      format: a.format,
+      generator: a.metadata.generator,
+      width: a.metadata.width,
+      height: a.metadata.height,
+      models: a.metadata.models.join(' | '),
+      loras: a.metadata.loras
+        .map((l) => (l.modelStrength !== undefined ? `${l.name}:${l.modelStrength}` : l.name))
+        .join(' | '),
+      positivePrompt: a.metadata.positivePrompt,
+      negativePrompt: a.metadata.negativePrompt,
+      sampler: a.metadata.sampler ?? '',
+      scheduler: a.metadata.scheduler ?? '',
+      steps: a.metadata.steps ?? '',
+      cfgScale: a.metadata.cfgScale ?? '',
+      seed: a.metadata.seed ?? '',
+      rating: a.rating,
+      picked: a.picked,
+      privacyAlertCount: a.metadata.privacyFindings.length,
+      hasStealthMetadata: a.metadata.hasStealthMetadata,
+      sizeBytes: a.sizeBytes,
+    }));
+
+    if (format === 'json') {
+      await fs.writeFile(saveRes.filePath, JSON.stringify(rows, null, 2), 'utf8');
+    } else {
+      const headers = Object.keys(
+        rows[0] ?? {
+          fileName: '',
+          relativeDir: '',
+          format: '',
+          generator: '',
+          width: '',
+          height: '',
+          models: '',
+          loras: '',
+          positivePrompt: '',
+          negativePrompt: '',
+          sampler: '',
+          scheduler: '',
+          steps: '',
+          cfgScale: '',
+          seed: '',
+          rating: '',
+          picked: '',
+          privacyAlertCount: '',
+          hasStealthMetadata: '',
+          sizeBytes: '',
+        },
+      );
+      const csvEscape = (v: unknown) => {
+        const s = String(v ?? '');
+        if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+        return s;
+      };
+      const lines = [headers.join(',')];
+      for (const r of rows) {
+        lines.push(headers.map((h) => csvEscape((r as Record<string, unknown>)[h])).join(','));
+      }
+      // Prefix UTF-8 BOM so Excel on Japanese Windows opens prompts without mojibake
+      await fs.writeFile(saveRes.filePath, '\uFEFF' + lines.join('\r\n'), 'utf8');
+    }
+
+    return { ok: true, count: rows.length, filePath: saveRes.filePath };
   });
 
   ipcMain.handle(
@@ -456,6 +575,7 @@ function registerIpc() {
             ...options,
             baseDir,
             customKeywords: licenseStatus.isPro ? options.customKeywords : [],
+            renamePattern: licenseStatus.isPro ? options.renamePattern ?? 'suffix' : 'suffix',
           });
           results.push(r);
         } catch (err) {

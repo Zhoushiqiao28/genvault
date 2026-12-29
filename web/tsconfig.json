@@ -16,5 +16,5 @@
       "@core/*": ["../core/*"]
     }
   },
-  "include": ["src", "../core/types.ts", "../core/diff/diffEngine.ts", "../core/parsers/a1111Parser.ts", "../core/parsers/comfyParser.ts", "../core/parsers/privacyScanner.ts", "../core/license/config.ts"]
+  "include": ["src", "../core/types.ts", "../core/diff/diffEngine.ts", "../core/parsers/a1111Parser.ts", "../core/parsers/comfyParser.ts", "../core/parsers/privacyScanner.ts", "../core/parsers/textInterpreter.ts", "../core/license/config.ts"]
 }

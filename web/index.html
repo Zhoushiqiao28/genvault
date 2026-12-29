@@ -6,18 +6,73 @@
     <title>GenVault — ローカル生成AI メタデータ・ステルスPNG診断 / A/Bノード差分 / 無劣化洗浄</title>
     <meta
       name="description"
-      content="ComfyUI / Stable Diffusion / FLUX / NovelAI / Wan2.1 向けの完全ローカル管理＆無劣化プライバシー洗浄ツール。ブラウザで今すぐ個人情報パス・ステルスPNG診断＆A/Bノード差分を体験（サーバー送信ゼロ）。"
+      content="ComfyUI / Stable Diffusion / FLUX / NovelAI / Wan2.1 / Fooocus / InvokeAI 向けの完全ローカル管理＆無劣化プライバシー洗浄ツール。ブラウザで今すぐ個人情報パス・EXIF GPS・ステルスPNG診断＆A/Bノード差分を体験（サーバー送信ゼロ）。"
     />
+    <link rel="canonical" href="https://genvault.itatail.com/" />
+    <link rel="alternate" hreflang="ja" href="https://genvault.itatail.com/" />
+    <link rel="alternate" hreflang="en" href="https://genvault.itatail.com/?lang=en" />
+    <link rel="alternate" hreflang="x-default" href="https://genvault.itatail.com/" />
     <meta property="og:title" content="GenVault — Local AI Asset Vault & Lossless Privacy Sanitizer" />
     <meta
       property="og:description"
-      content="Drop PNG/WebP/JPEG/MP4/ComfyUI JSON right in your browser (zero uploads) to inspect leaks, scrub NovelAI Stealth PNGs, and diff ComfyUI nodes A/B."
+      content="Drop PNG/WebP/JPEG/MP4/ComfyUI JSON or press Ctrl+V right in your browser (zero uploads) to inspect leaks, scrub NovelAI Stealth PNGs, strip EXIF GPS, and diff ComfyUI nodes A/B."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://genvault.itatail.com/" />
     <meta property="og:image" content="https://genvault.itatail.com/assets/og-card.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/png" href="/assets/icon.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "GenVault",
+            "operatingSystem": "Windows 10, Windows 11, Web Browser",
+            "applicationCategory": "MultimediaApplication",
+            "url": "https://genvault.itatail.com/",
+            "downloadUrl": "https://github.com/Zhoushiqiao28/genvault/releases/latest",
+            "description": "Local-first AI asset vault and lossless metadata/Stealth PNG sanitizer for ComfyUI, Stable Diffusion, FLUX, NovelAI, Fooocus, InvokeAI, and Wan2.1 MP4.",
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "Free Edition (Unlimited Library Size)",
+                "price": "0",
+                "priceCurrency": "USD"
+              },
+              {
+                "@type": "Offer",
+                "name": "Pro Lifetime (Up to 2 PCs)",
+                "price": "10",
+                "priceCurrency": "USD"
+              }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Are images dropped in the GenVault Web Sandbox uploaded anywhere?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Never. 0 bytes are uploaded. All binary parsing, Stealth PNG LSB scrubbing, EXIF GPS detection, A/B diffing, and clean copy export run 100% inside your browser memory."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is GenVault Desktop Free Edition unlimited in library size?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Open 50,000+ file folders for free with zero SSD duplication, full search, A/B node diff, duplicate/burst detection, single-group cleanup, and single-file lossless cleaning."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-[#090c12] text-slate-100 antialiased selection:bg-indigo-500/40">
     <div id="root"></div>

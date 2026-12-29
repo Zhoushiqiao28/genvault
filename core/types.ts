@@ -24,6 +24,8 @@ export type PrivacyFindingType =
   | 'local_ip'
   | 'email'
   | 'stealth_metadata'
+  | 'exif_gps'
+  | 'device_info'
   | 'custom_keyword';
 
 export interface PrivacyFinding {
@@ -130,6 +132,7 @@ export interface SanitizeOptions {
   preserveSubfolders: boolean;
   baseDir?: string;
   filenameSuffix?: string;
+  renamePattern?: 'suffix' | 'date_model_seed' | 'generator_seed';
 }
 
 export interface SanitizeResult {

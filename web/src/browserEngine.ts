@@ -1,6 +1,6 @@
-import { parseA1111Parameters, parseNovelAIMetadata } from '@core/parsers/a1111Parser.js';
 import { parseComfyPromptGraph, parseComfyWorkflowFallback } from '@core/parsers/comfyParser.js';
 import { sanitizeJsonObject, scanPrivacyText } from '@core/parsers/privacyScanner.js';
+import { extractExifPrivacyFindings, interpretTextMap } from '@core/parsers/textInterpreter.js';
 import type { MediaFormat, ParsedMetadata, PrivacyFinding } from '@core/types.js';
 
 export interface WebAnalyzedFile {
@@ -136,6 +136,75 @@ function parseExifTiffBrowser(raw: Uint8Array): Record<string, string> {
     return tdUtf8.decode(slice).replace(/\0+$/g, '');
   };
 
+  const readRationalTripletBrowser = (slice: Uint8Array): number | undefined => {
+    if (slice.length < 24) return undefined;
+    const sdv = new DataView(slice.buffer, slice.byteOffset, slice.byteLength);
+    const vals: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const off = k * 8;
+      const num = sdv.getUint32(off, le);
+      const den = sdv.getUint32(off + 4, le);
+      if (den === 0) return undefined;
+      vals.push(num / den);
+    }
+    return vals[0] + vals[1] / 60 + vals[2] / 3600;
+  };
+
+  const readGpsIfd = (offset: number) => {
+    if (offset <= 0 || offset + 2 > buf.length) return;
+    const count = dv.getUint16(offset, le);
+    let pos = offset + 2;
+    let latRef = '';
+    let lonRef = '';
+    let lat: number | undefined;
+    let lon: number | undefined;
+    let sawAnyGpsTag = false;
+
+    for (let i = 0; i < count; i++) {
+      if (pos + 12 > buf.length) break;
+      const tag = dv.getUint16(pos, le);
+      const type = dv.getUint16(pos + 2, le);
+      const valCount = dv.getUint32(pos + 4, le);
+      const valField = pos + 8;
+      const typeSizes: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1 };
+      const byteSize = (typeSizes[type] ?? 1) * valCount;
+      let slice: Uint8Array;
+      if (byteSize <= 4) {
+        slice = buf.subarray(valField, valField + byteSize);
+      } else {
+        const ptr = dv.getUint32(valField, le);
+        if (ptr + byteSize > buf.length) {
+          pos += 12;
+          continue;
+        }
+        slice = buf.subarray(ptr, ptr + byteSize);
+      }
+
+      if (tag === 0x0001) {
+        latRef = tdLatin1.decode(slice).replace(/\0+/g, '').trim().toUpperCase();
+        sawAnyGpsTag = true;
+      } else if (tag === 0x0002 && type === 5) {
+        lat = readRationalTripletBrowser(slice);
+        sawAnyGpsTag = true;
+      } else if (tag === 0x0003) {
+        lonRef = tdLatin1.decode(slice).replace(/\0+/g, '').trim().toUpperCase();
+        sawAnyGpsTag = true;
+      } else if (tag === 0x0004 && type === 5) {
+        lon = readRationalTripletBrowser(slice);
+        sawAnyGpsTag = true;
+      }
+      pos += 12;
+    }
+
+    if (lat !== undefined && lon !== undefined && (lat !== 0 || lon !== 0)) {
+      const ns = latRef === 'S' ? 'S' : 'N';
+      const ew = lonRef === 'W' ? 'W' : 'E';
+      out['GPSData'] = `${lat.toFixed(4)}° ${ns}, ${lon.toFixed(4)}° ${ew}`;
+    } else if (sawAnyGpsTag) {
+      out['GPSData'] = 'EXIF GPS Coordinates Embedded';
+    }
+  };
+
   const readIfd = (offset: number, depth = 0) => {
     if (depth > 2 || offset <= 0 || offset + 2 > buf.length) return;
     const count = dv.getUint16(offset, le);
@@ -163,10 +232,14 @@ function parseExifTiffBrowser(raw: Uint8Array): Record<string, string> {
 
       if (tag === 0x8769) {
         readIfd(dv.getUint32(valField, le), depth + 1);
+      } else if (tag === 0x8825) {
+        readGpsIfd(dv.getUint32(valField, le));
       } else if (tag === 0x010e) {
         out['ImageDescription'] = tdUtf8.decode(slice).replace(/\0+$/g, '');
       } else if (tag === 0x010f) {
         out['Make'] = tdUtf8.decode(slice).replace(/\0+$/g, '');
+      } else if (tag === 0x0110) {
+        out['DeviceModel'] = tdUtf8.decode(slice).replace(/\0+$/g, '');
       } else if (tag === 0x0131) {
         out['Software'] = tdUtf8.decode(slice).replace(/\0+$/g, '');
       } else if (tag === 0x9286) {
@@ -575,82 +648,6 @@ function readMp4Browser(buf: Uint8Array) {
   return { width, height, textMap, chunkNames };
 }
 
-function tryStripPrefixJson(raw: string | undefined, prefix: string): string | undefined {
-  if (!raw) return undefined;
-  const s = raw.trim().replace(new RegExp(`^${prefix}\\s*:\\s*`, 'i'), '').trim();
-  return s.startsWith('{') && s.endsWith('}') ? s : undefined;
-}
-
-function interpretBrowserTextMap(
-  textMap: Record<string, string>,
-  format: MediaFormat,
-  width: number,
-  height: number,
-  rawChunks: string[],
-  hasStealthMetadata: boolean,
-  stealthMode: 'alpha' | 'rgb' | undefined,
-): ParsedMetadata {
-  let promptJson =
-    textMap['prompt'] ??
-    textMap['Prompt'] ??
-    tryStripPrefixJson(textMap['Make'], 'Prompt') ??
-    tryStripPrefixJson(textMap['ImageDescription'], 'Prompt');
-
-  let workflowJson =
-    textMap['workflow'] ??
-    textMap['Workflow'] ??
-    tryStripPrefixJson(textMap['ImageDescription'], 'Workflow') ??
-    tryStripPrefixJson(textMap['Make'], 'Workflow');
-
-  if (!promptJson && !workflowJson && textMap['comment']) {
-    try {
-      const cObj = JSON.parse(textMap['comment']);
-      if (cObj.prompt) promptJson = typeof cObj.prompt === 'string' ? cObj.prompt : JSON.stringify(cObj.prompt);
-      if (cObj.workflow) workflowJson = typeof cObj.workflow === 'string' ? cObj.workflow : JSON.stringify(cObj.workflow);
-    } catch {
-      // ignore
-    }
-  }
-
-  const base: Partial<ParsedMetadata> = {
-    format,
-    width,
-    height,
-    hasStealthMetadata,
-    stealthMode,
-    rawChunks,
-  };
-
-  if (promptJson) return parseComfyPromptGraph(promptJson, workflowJson, base);
-  if (workflowJson) return parseComfyWorkflowFallback(workflowJson, base);
-
-  if (
-    textMap['Software']?.toLowerCase().includes('novelai') ||
-    (textMap['Comment'] && textMap['Comment'].includes('"uc"'))
-  ) {
-    return parseNovelAIMetadata(textMap['Comment'] ?? '{}', textMap['Description'], textMap['Source'], base);
-  }
-
-  const params = textMap['parameters'] ?? textMap['Parameters'] ?? textMap['UserComment'] ?? textMap['COM'];
-  if (params && params.trim()) return parseA1111Parameters(params, base);
-
-  return {
-    generator: 'unknown',
-    format,
-    width,
-    height,
-    positivePrompt: '',
-    negativePrompt: '',
-    models: [],
-    loras: [],
-    hasWorkflow: false,
-    hasStealthMetadata,
-    stealthMode,
-    rawChunks,
-    privacyFindings: [],
-  };
-}
-
 export async function analyzeBrowserFile(
   name: string,
   bytes: Uint8Array,
@@ -668,10 +665,10 @@ export async function analyzeBrowserFile(
       } else if (obj && Object.values(obj).some((v: any) => v && typeof v.class_type === 'string')) {
         parsed = parseComfyPromptGraph(rawStr, undefined, { format: 'json' });
       } else {
-        parsed = interpretBrowserTextMap({}, 'json', 0, 0, [], false, undefined);
+        parsed = interpretTextMap({}, 'json', 0, 0, [], false, undefined);
       }
     } catch {
-      parsed = interpretBrowserTextMap({}, 'json', 0, 0, [], false, undefined);
+      parsed = interpretTextMap({}, 'json', 0, 0, [], false, undefined);
     }
     parsed.rawWorkflowJson = rawStr;
     parsed.privacyFindings = scanPrivacyText(rawStr, 'workflow_json', customKeywords);
@@ -711,7 +708,7 @@ export async function analyzeBrowserFile(
       chunkNames = r.chunkNames;
     }
 
-    parsed = interpretBrowserTextMap(textMap, format, width, height, chunkNames, hasStealth, stealthMode);
+    parsed = interpretTextMap(textMap, format, width, height, chunkNames, hasStealth, stealthMode);
     const findings: PrivacyFinding[] = [];
     if (hasStealth) {
       findings.push({
@@ -721,18 +718,26 @@ export async function analyzeBrowserFile(
         severity: 'high',
       });
     }
+    findings.push(...extractExifPrivacyFindings(textMap));
     for (const [k, v] of Object.entries(textMap)) {
+      if (k === 'GPSData' || k === 'DeviceModel') continue;
       findings.push(...scanPrivacyText(v, k, customKeywords));
     }
     parsed.privacyFindings = findings;
   }
 
   let objectUrl: string | undefined;
-  if (format === 'png' || format === 'webp' || format === 'jpeg') {
-    const mime = format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg';
+  if (format === 'png' || format === 'webp' || format === 'jpeg' || format === 'mp4' || format === 'webm') {
+    const mimeMap: Record<string, string> = {
+      png: 'image/png',
+      webp: 'image/webp',
+      jpeg: 'image/jpeg',
+      mp4: 'video/mp4',
+      webm: 'video/webm',
+    };
     const blobCopy = new Uint8Array(bytes.byteLength);
     blobCopy.set(bytes);
-    objectUrl = URL.createObjectURL(new Blob([blobCopy], { type: mime }));
+    objectUrl = URL.createObjectURL(new Blob([blobCopy], { type: mimeMap[format] }));
   }
 
   return {

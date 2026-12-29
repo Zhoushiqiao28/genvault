@@ -59,11 +59,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 }) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
+  const [lazyRawJson, setLazyRawJson] = useState('');
   const [videoFailed, setVideoFailed] = useState(false);
 
   useEffect(() => {
     setVideoFailed(false);
+    setShowRawJson(false);
+    setLazyRawJson('');
   }, [asset?.id]);
+
+  const loadRawWorkflowText = async (): Promise<string> => {
+    if (!asset) return '';
+    if (asset.metadata.rawWorkflowJson || asset.metadata.rawPromptJson) {
+      return asset.metadata.rawWorkflowJson || asset.metadata.rawPromptJson || '';
+    }
+    if (lazyRawJson) return lazyRawJson;
+    const fetched = (await window.genvault?.getRawWorkflow(asset.id)) ?? '';
+    setLazyRawJson(fetched);
+    return fetched;
+  };
 
   const copyText = async (field: string, value: string) => {
     if (!value) return;
@@ -447,18 +461,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
         </section>
 
-        {/* Raw Workflow JSON */}
-        {(m.rawWorkflowJson || m.rawPromptJson) && (
+        {/* Raw Workflow JSON (lazily fetched from source file for slim 50k+ cache) */}
+        {(m.hasWorkflow || m.rawWorkflowJson || m.rawPromptJson) && (
           <section>
             <div className="flex items-center justify-between mb-1.5">
               <button
-                onClick={() => setShowRawJson((v) => !v)}
+                onClick={async () => {
+                  const next = !showRawJson;
+                  setShowRawJson(next);
+                  if (next) await loadRawWorkflowText();
+                }}
                 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-200 cursor-pointer"
               >
                 {t('inspector.workflow')} {showRawJson ? '▾' : '▸'}
               </button>
               <button
-                onClick={() => copyText('wf', m.rawWorkflowJson || m.rawPromptJson || '')}
+                onClick={async () => {
+                  const raw = await loadRawWorkflowText();
+                  await copyText('wf', raw);
+                }}
                 className="text-[11px] text-indigo-300 hover:text-indigo-200 flex items-center gap-1 cursor-pointer"
               >
                 {copiedField === 'wf' ? (
@@ -474,7 +495,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
             {showRawJson && (
               <pre className="bg-[#090c12] border border-white/[0.07] rounded-lg p-2.5 text-[10px] font-mono text-slate-400 max-h-48 overflow-auto">
-                {(m.rawWorkflowJson || m.rawPromptJson || '').slice(0, 6000)}
+                {(m.rawWorkflowJson || m.rawPromptJson || lazyRawJson || 'Loading...').slice(0, 6000)}
               </pre>
             )}
           </section>

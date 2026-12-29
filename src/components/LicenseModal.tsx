@@ -91,12 +91,12 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
 
           <p className="text-xs text-slate-300 leading-relaxed">{t('license.desc2Device')}</p>
 
-          {/* Feature Checklist (Unlimited browsing is Free; Pro unlocks 1-click bulk automation) */}
+          {/* Feature Checklist (Unlimited browsing & single A/B diff are Free; Pro unlocks bulk automation) */}
           <div className="bg-[#0b0e14] border border-white/[0.07] rounded-xl p-4 grid grid-cols-1 gap-2 text-xs">
             {[
               t('license.featAutoClean'),
               t('license.featBatchSanitize'),
-              t('license.featCompareDiff'),
+              t('license.featCatalogExport'),
               t('license.featCustomKeywords'),
               t('license.featTwoDevices'),
             ].map((item) => (

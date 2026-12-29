@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   AssetDiffReport,
   AssetRecord,
@@ -18,6 +18,7 @@ export interface GenVaultApi {
     language: 'ja' | 'en';
     customKeywords: string[];
     lastFolder: string;
+    recentFolders: string[];
     lastOutputDir: string;
     burstSensitivity: BurstSensitivity;
     checkoutUrl: string;
@@ -28,6 +29,7 @@ export interface GenVaultApi {
     assets: AssetRecord[];
     stats: VaultStats;
     burstGroups: BurstGroup[];
+    recentFolders: string[];
     license: LicenseStatus;
   }>;
   openDemoFolder: () => Promise<{
@@ -35,6 +37,7 @@ export interface GenVaultApi {
     assets: AssetRecord[];
     stats: VaultStats;
     burstGroups: BurstGroup[];
+    recentFolders: string[];
     license: LicenseStatus;
   }>;
   search: (filter: SearchFilter) => Promise<AssetRecord[]>;
@@ -49,6 +52,13 @@ export interface GenVaultApi {
     burstGroups: BurstGroup[];
   }>;
   compare: (idA: string, idB: string) => Promise<AssetDiffReport | null>;
+  getRawWorkflow: (id: string) => Promise<string>;
+  resolveDropPath: (droppedPath: string) => Promise<{ folderPath: string; filePath?: string } | null>;
+  getPathForFile: (file: File) => string;
+  exportCatalog: (
+    ids: string[],
+    format: 'csv' | 'json',
+  ) => Promise<{ ok: boolean; canceled?: boolean; count?: number; filePath?: string }>;
   sanitize: (
     ids: string[],
     options: Omit<SanitizeOptions, 'baseDir'>,
@@ -110,6 +120,10 @@ const api: GenVaultApi = {
   triage: (id, patch) => ipcRenderer.invoke('vault:triage', id, patch),
   trashAssets: (ids) => ipcRenderer.invoke('vault:trashAssets', ids),
   compare: (idA, idB) => ipcRenderer.invoke('vault:compare', idA, idB),
+  getRawWorkflow: (id) => ipcRenderer.invoke('vault:getRawWorkflow', id),
+  resolveDropPath: (droppedPath) => ipcRenderer.invoke('vault:resolveDropPath', droppedPath),
+  getPathForFile: (file) => webUtils.getPathForFile(file),
+  exportCatalog: (ids, format) => ipcRenderer.invoke('vault:exportCatalog', ids, format),
   sanitize: (ids, options) => ipcRenderer.invoke('vault:sanitize', ids, options),
   revealInExplorer: (filePath) => ipcRenderer.invoke('vault:revealInExplorer', filePath),
   openPath: (dirPath) => ipcRenderer.invoke('vault:openPath', dirPath),
