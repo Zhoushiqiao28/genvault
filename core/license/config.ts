@@ -22,9 +22,9 @@ export const GENVAULT_CONFIG = {
    * Polar.sh Merchant of Record & Device-Limited License Key API (Public IDs — safe in client)
    * Leave empty while running in Free Launch / Waitlist mode; fill both to enable live checkout & activation.
    */
-  polarOrganizationId: '',
-  polarBenefitId: '',
-  polarCheckoutUrl: 'https://genvault.itatail.com/#pricing',
+  polarOrganizationId: '2e40a95b-034b-4030-886a-1be122076bf8',
+  polarBenefitId: '04c66d8e-5789-48ba-b138-7f532eeb9686',
+  polarCheckoutUrl: 'https://buy.polar.sh/polar_cl_DnVMAWz8ROfLPAbjn1X9dbu3NHB9JJoQ8PLLt3KbyOs',
 
   /** Web Sandbox repeat-friendly per-batch limit (unlimited sessions, 3 files per drop) */
   webMaxFilesPerBatch: 3,
