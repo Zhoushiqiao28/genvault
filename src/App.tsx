@@ -61,7 +61,7 @@ const DEFAULT_FILTER: SearchFilter = {
 
 export const App: React.FC = () => {
   const [lang, setLang] = useState<Lang>('ja');
-  const [version, setVersion] = useState('1.4.0');
+  const [version, setVersion] = useState('1.5.0');
   const [license, setLicense] = useState<LicenseStatus>({
     isPro: false,
     plan: 'free',
@@ -246,6 +246,29 @@ export const App: React.FC = () => {
       setStats(res.stats);
     }
   }, []);
+
+  const handleUpdateTags = useCallback(async (id: string, userTags: string[]) => {
+    const res = await window.genvault?.triage(id, { userTags });
+    if (res?.asset) {
+      setAllAssets((prev) => prev.map((a) => (a.id === id ? res.asset! : a)));
+      setStats(res.stats);
+    }
+  }, []);
+
+  const allExistingTags = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number }>();
+    for (const a of allAssets) {
+      for (const tg of a.userTags) {
+        const key = tg.toLowerCase();
+        const cur = counts.get(key);
+        if (cur) cur.count++;
+        else counts.set(key, { label: tg, count: 1 });
+      }
+    }
+    return Array.from(counts.values())
+      .sort((x, y) => y.count - x.count || x.label.localeCompare(y.label))
+      .map((x) => x.label);
+  }, [allAssets]);
 
   const handleTogglePick = useCallback(
     async (id: string) => {
@@ -437,9 +460,10 @@ export const App: React.FC = () => {
   // Global keyboard triage shortcuts when in Grid tab & no modal/lightbox open
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (lightboxId || licenseOpen) return;
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (lightboxId || licenseOpen || e.isComposing) return;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
       if (activeTab !== 'grid' || viewMode === 'groups' || visibleAssets.length === 0) return;
 
       const curIdx = activeId ? visibleAssets.findIndex((a) => a.id === activeId) : -1;
@@ -1088,6 +1112,7 @@ export const App: React.FC = () => {
               isPro={license.isPro}
               customKeywords={customKeywords}
               initialOutputDir={lastOutputDir}
+              vaultFolderPath={folderPath}
               t={t}
               onSaveKeywords={handleSaveKeywords}
               onOpenLicense={openLicenseModal}
@@ -1099,9 +1124,11 @@ export const App: React.FC = () => {
         {activeTab === 'grid' && viewMode !== 'groups' && (
           <InspectorPanel
             asset={activeAsset}
+            existingTags={allExistingTags}
             t={t}
             onRate={handleRate}
             onTogglePick={handleTogglePick}
+            onUpdateTags={handleUpdateTags}
             onSetCompareA={(id) => {
               setCompareIdA(id);
               if (compareIdB && compareIdB !== id) setActiveTab('compare');

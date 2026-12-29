@@ -1,15 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   FolderOpen,
   FolderOutput,
   Lock,
   Play,
+  Radio,
   ShieldAlert,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
-import type { AssetRecord, SanitizeResult, VaultStats } from '../../core/types.js';
+import type {
+  AssetRecord,
+  AutoCleanWatchConfig,
+  AutoCleanWatchEvent,
+  SanitizeResult,
+  VaultStats,
+} from '../../core/types.js';
 
 interface SanitizerWorkbenchProps {
   visibleAssets: AssetRecord[];
@@ -18,6 +26,7 @@ interface SanitizerWorkbenchProps {
   isPro: boolean;
   customKeywords: string[];
   initialOutputDir: string;
+  vaultFolderPath: string;
   t: (k: string, v?: Record<string, string | number>) => string;
   onSaveKeywords: (kw: string[]) => Promise<void>;
   onOpenLicense: (reason?: string) => void;
@@ -30,6 +39,7 @@ export const SanitizerWorkbench: React.FC<SanitizerWorkbenchProps> = ({
   isPro,
   customKeywords,
   initialOutputDir,
+  vaultFolderPath,
   t,
   onSaveKeywords,
   onOpenLicense,
@@ -55,6 +65,56 @@ export const SanitizerWorkbench: React.FC<SanitizerWorkbenchProps> = ({
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<SanitizeResult[]>([]);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Watch & Auto-Clean Folder [Pro] state
+  const [watchCfg, setWatchCfg] = useState<AutoCleanWatchConfig>({
+    enabled: false,
+    sourceDir: '',
+    outputDir: initialOutputDir || '',
+    renamePattern: 'suffix',
+    filenameSuffix: '_clean',
+    stripStealth: true,
+    sanitizeJsonPaths: true,
+  });
+  const [watchActive, setWatchActive] = useState(false);
+  const [watchOverlapWarn, setWatchOverlapWarn] = useState(false);
+  const [watchError, setWatchError] = useState('');
+  const [watchEvents, setWatchEvents] = useState<AutoCleanWatchEvent[]>([]);
+
+  useEffect(() => {
+    const api = window.genvault;
+    if (!api?.getAutoCleanConfig) return;
+    api.getAutoCleanConfig().then((res) => {
+      setWatchCfg(res.config);
+      setWatchActive(res.active);
+      setWatchOverlapWarn(res.warningVaultOverlap);
+    });
+    const off = api.onAutoCleanEvent((evt) => {
+      setWatchEvents((prev) => [evt, ...prev].slice(0, 12));
+      if (evt.kind === 'stopped') {
+        setWatchActive(false);
+        setWatchCfg((c) => ({ ...c, enabled: false }));
+        if (evt.message) setWatchError(evt.message);
+      }
+    });
+    return () => off();
+  }, [vaultFolderPath, isPro]);
+
+  const applyWatchConfig = async (next: AutoCleanWatchConfig) => {
+    setWatchError('');
+    if (next.enabled && !isPro) {
+      onOpenLicense(t('license.contextWatch'));
+      return;
+    }
+    const res = await window.genvault?.setAutoCleanConfig(next);
+    if (!res) return;
+    setWatchCfg(res.config);
+    setWatchActive(res.active);
+    setWatchOverlapWarn(res.warningVaultOverlap);
+    if (!res.ok && res.errorMessage) {
+      setWatchError(res.errorMessage);
+    }
+  };
 
   const targetIds =
     targetMode === 'selected'
@@ -320,6 +380,156 @@ export const SanitizerWorkbench: React.FC<SanitizerWorkbenchProps> = ({
               <Play className="w-3.5 h-3.5 fill-current" />
               {running ? t('sanitizer.running') : t('sanitizer.runExport')}
             </button>
+          </div>
+        </div>
+
+        {/* Watch & Auto-Clean Drop Folder [Pro] Card */}
+        <div className="bg-[#101520] border border-white/[0.08] rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Radio
+                  className={`w-4 h-4 ${watchActive ? 'text-emerald-400 animate-pulse' : 'text-indigo-300'}`}
+                />
+                <h2 className="text-sm font-bold text-slate-100 flex items-center gap-1.5">
+                  {!isPro && <Lock className="w-3.5 h-3.5 text-amber-400" />}
+                  {t('sanitizer.watchTitle')}
+                </h2>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                    watchActive
+                      ? 'bg-emerald-500/20 border border-emerald-400/45 text-emerald-300'
+                      : 'bg-white/[0.06] text-slate-400'
+                  }`}
+                >
+                  {watchActive ? t('sanitizer.watchActive') : t('sanitizer.watchStopped')}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-1">{t('sanitizer.watchSubtitle')}</p>
+            </div>
+
+            <button
+              onClick={() =>
+                applyWatchConfig({
+                  ...watchCfg,
+                  enabled: !watchActive,
+                  renamePattern: isPro ? renamePattern : 'suffix',
+                  filenameSuffix: suffix,
+                  stripStealth,
+                  sanitizeJsonPaths,
+                })
+              }
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer shrink-0 ${
+                watchActive
+                  ? 'bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/45 text-rose-200'
+                  : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow'
+              }`}
+            >
+              {watchActive ? t('sanitizer.watchStopped') : t('sanitizer.watchEnable')}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] font-medium text-slate-400 block mb-1">
+                {t('sanitizer.watchSource')}
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={watchCfg.sourceDir}
+                  onChange={(e) => setWatchCfg((c) => ({ ...c, sourceDir: e.target.value }))}
+                  placeholder="D:\AI_Drop_In"
+                  className="flex-1 min-w-0 bg-[#0b0e14] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const dir = await window.genvault?.pickFolder();
+                    if (dir) setWatchCfg((c) => ({ ...c, sourceDir: dir }));
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.13] text-xs text-slate-200 cursor-pointer shrink-0"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-medium text-slate-400 block mb-1">
+                {t('sanitizer.watchOutput')}
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={watchCfg.outputDir}
+                  onChange={(e) => setWatchCfg((c) => ({ ...c, outputDir: e.target.value }))}
+                  placeholder="D:\AI_Drop_Clean"
+                  className="flex-1 min-w-0 bg-[#0b0e14] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const dir = await window.genvault?.pickFolder();
+                    if (dir) setWatchCfg((c) => ({ ...c, outputDir: dir }));
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.13] text-xs text-slate-200 cursor-pointer shrink-0"
+                >
+                  <FolderOutput className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {watchOverlapWarn && (
+            <div className="p-2.5 rounded-lg bg-amber-500/12 border border-amber-400/40 text-xs text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <span>{t('sanitizer.watchWarnVaultOverlap')}</span>
+            </div>
+          )}
+
+          {watchError && (
+            <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>{watchError}</span>
+            </div>
+          )}
+
+          {watchEvents.length > 0 ? (
+            <div className="rounded-lg bg-[#090c12] border border-white/[0.07] p-3 space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                {t('sanitizer.watchRecentLog')}
+              </div>
+              <div className="max-h-36 overflow-y-auto space-y-1 font-mono text-[11px]">
+                {watchEvents.map((ev, i) => (
+                  <div key={`${ev.timestamp}-${i}`} className="flex items-center justify-between gap-2">
+                    <span className="truncate text-slate-200">
+                      {ev.sourceFile || ev.message}
+                    </span>
+                    <span
+                      className={
+                        ev.kind === 'cleaned'
+                          ? 'text-emerald-300 shrink-0'
+                          : 'text-rose-300 shrink-0'
+                      }
+                    >
+                      {ev.kind === 'cleaned' ? '✓ VERIFIED CLEAN' : ev.message || 'ERROR'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            watchActive && (
+              <div className="text-[11px] text-emerald-300/80 font-mono">
+                {t('sanitizer.watchNoEvents')}
+              </div>
+            )
+          )}
+
+          <div className="space-y-0.5 text-[11px] text-slate-400 pt-1 border-t border-white/[0.06]">
+            <div>{t('sanitizer.watchNoteActiveOnly')}</div>
+            <div>{t('sanitizer.watchNoteNoOcr')}</div>
           </div>
         </div>
 

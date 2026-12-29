@@ -14,6 +14,7 @@ import {
   GitCompareArrows,
   Globe,
   HardDrive,
+  Image as ImageIcon,
   Layers,
   Lock,
   ShieldAlert,
@@ -35,7 +36,13 @@ import {
   type WebAnalyzedFile,
   type WebSanitizeResult,
 } from './browserEngine.js';
+import {
+  buildDefaultRedactedPrompt,
+  renderRecipeCardPng,
+  type RecipePromptMode,
+} from './recipeCard.js';
 import { createWebT, type WebLang } from './webI18n.js';
+import { buildStoreZip, MAX_ZIP_TOTAL_BYTES } from './zipWriter.js';
 
 function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -282,6 +289,15 @@ export const App: React.FC = () => {
   const [batchBusy, setBatchBusy] = useState(false);
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
 
+  // Safe Recipe Card Studio modal state
+  const [recipeOpen, setRecipeOpen] = useState(false);
+  const [recipePromptMode, setRecipePromptMode] = useState<RecipePromptMode>('show');
+  const [recipePromptText, setRecipePromptText] = useState('');
+  const [recipeShowModels, setRecipeShowModels] = useState(true);
+  const [recipePreviewUrl, setRecipePreviewUrl] = useState<string | null>(null);
+  const [recipeBlob, setRecipeBlob] = useState<Blob | null>(null);
+  const [recipeBusy, setRecipeBusy] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const parsedCustomKeywords = useMemo(
@@ -437,23 +453,124 @@ export const App: React.FC = () => {
     setBatchBusy(true);
     try {
       let lastRes: WebSanitizeResult | null = null;
+      const sanitizedList: WebSanitizeResult[] = [];
+      let totalBytes = 0;
+
       for (const f of files) {
         const res = await sanitizeBrowserFile(f, parsedCustomKeywords);
         if (f.id === activeFile?.id) lastRes = res;
-        const copy = new Uint8Array(res.cleanBytes.byteLength);
-        copy.set(res.cleanBytes);
-        const url = URL.createObjectURL(new Blob([copy], { type: res.mime }));
+        sanitizedList.push(res);
+        totalBytes += res.cleanBytes.byteLength;
+      }
+
+      if (lastRes) setCleanResult(lastRes);
+
+      if (totalBytes <= MAX_ZIP_TOTAL_BYTES) {
+        const zip = buildStoreZip(
+          sanitizedList.map((r) => ({ name: r.outName, data: r.cleanBytes })),
+        );
+        const zipCopy = new Uint8Array(zip.bytes.byteLength);
+        zipCopy.set(zip.bytes);
+        const now = new Date();
+        const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+        const url = URL.createObjectURL(new Blob([zipCopy], { type: 'application/zip' }));
         const a = document.createElement('a');
         a.href = url;
-        a.download = res.outName;
+        a.download = `genvault_clean_${sanitizedList.length}files_${ymd}.zip`;
         a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1800);
-        await new Promise((r) => setTimeout(r, 160));
+        setTimeout(() => URL.revokeObjectURL(url), 2500);
+        const cleanCount = sanitizedList.filter((r) => r.verifiedClean).length;
+        showToast(t('sandbox.batchCleanDone', { clean: cleanCount, n: sanitizedList.length }));
+      } else {
+        // Guard against browser memory pressure above 250 MB -> safe fallback to individual downloads
+        for (const res of sanitizedList) {
+          const copy = new Uint8Array(res.cleanBytes.byteLength);
+          copy.set(res.cleanBytes);
+          const url = URL.createObjectURL(new Blob([copy], { type: res.mime }));
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = res.outName;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1800);
+          await new Promise((r) => setTimeout(r, 160));
+        }
+        showToast(t('sandbox.batchZipFallback', { n: sanitizedList.length }));
       }
-      if (lastRes) setCleanResult(lastRes);
-      showToast(t('sandbox.batchCleanDone', { n: files.length }));
     } finally {
       setBatchBusy(false);
+    }
+  };
+
+  const openRecipeStudio = () => {
+    if (!activeFile || !activeFile.objectUrl) return;
+    setRecipePromptMode('show');
+    setRecipeShowModels(true);
+    setRecipePromptText(
+      buildDefaultRedactedPrompt(activeFile.metadata.positivePrompt || '', parsedCustomKeywords),
+    );
+    setRecipeOpen(true);
+  };
+
+  // Re-render Recipe Card preview whenever options/text change inside modal
+  useEffect(() => {
+    if (!recipeOpen || !activeFile || !activeFile.objectUrl) return;
+    let cancelled = false;
+    let createdUrl: string | null = null;
+    const timer = setTimeout(async () => {
+      setRecipeBusy(true);
+      try {
+        const blob = await renderRecipeCardPng({
+          imageUrl: activeFile.objectUrl!,
+          fileName: activeFile.name,
+          metadata: activeFile.metadata,
+          promptMode: recipePromptMode,
+          promptText: recipePromptText,
+          showModels: recipeShowModels,
+          lang,
+        });
+        if (cancelled) return;
+        createdUrl = URL.createObjectURL(blob);
+        setRecipeBlob(blob);
+        setRecipePreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return createdUrl;
+        });
+      } finally {
+        if (!cancelled) setRecipeBusy(false);
+      }
+    }, 120);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [recipeOpen, activeFile, recipePromptMode, recipePromptText, recipeShowModels, lang]);
+
+  const handleDownloadRecipeCard = () => {
+    if (!recipeBlob || !activeFile) return;
+    const dot = activeFile.name.lastIndexOf('.');
+    const stem = dot > 0 ? activeFile.name.slice(0, dot) : activeFile.name;
+    const url = URL.createObjectURL(recipeBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${stem}_genvault_recipe.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1800);
+  };
+
+  const handleCopyRecipeCard = async () => {
+    if (!recipeBlob) return;
+    try {
+      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+        throw new Error('UNSUPPORTED');
+      }
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': recipeBlob })]);
+      showToast(t('sandbox.recipeCopiedToast'));
+    } catch {
+      showToast(
+        lang === 'ja'
+          ? 'このブラウザ環境ではクリップボードコピー非対応のため「PNGとして保存」をご利用ください。'
+          : 'Clipboard image copy unavailable here — please use "Save PNG Card" instead.',
+      );
     }
   };
 
@@ -478,7 +595,7 @@ export const App: React.FC = () => {
             <img src="/assets/icon.png" alt="GenVault" className="w-8 h-8 rounded-lg shadow-sm" />
             <span className="font-extrabold tracking-tight text-base text-white">GenVault</span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 border border-white/[0.1]">
-              v1.4
+              v1.5
             </span>
           </a>
 
@@ -883,6 +1000,19 @@ export const App: React.FC = () => {
                           </button>
                         )}
                       </div>
+
+                      {activeFile.objectUrl &&
+                        (activeFile.format === 'png' ||
+                          activeFile.format === 'webp' ||
+                          activeFile.format === 'jpeg') && (
+                        <button
+                          onClick={openRecipeStudio}
+                          className="w-full py-2 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5 text-emerald-300" />
+                          {t('sandbox.recipeCardBtn')}
+                        </button>
+                      )}
 
                       {cleanResult && (
                         <div className="rounded-xl bg-emerald-950/45 border border-emerald-400/50 p-3.5 text-xs space-y-2 shadow-lg shadow-emerald-950/40">
@@ -1605,8 +1735,8 @@ export const App: React.FC = () => {
                     a: 'はい。5万枚・10万枚の ComfyUI / SD 出力フォルダでも、読み込み・検索・重複/連写の検出・1グループ単位の整理・1枚ずつの洗浄はずっと無料です。まずはご自身の本番フォルダで爆速動作を体感してください。',
                   },
                   {
-                    q: 'Q. Pro版（$10 買い切り）で増える機能は何ですか？',
-                    a: '「全重複グループの1クリック一括自動クリーン（賢いベスト自動選定）」「フォルダ一括無劣化洗浄＋自動リネーム（日付_モデル_Seed）」「Excel対応CSV/JSONカタログ出力」「カスタムNGワード辞書」など、大量作業の時間を一気に短縮する自動化機能がすべて解放されます。',
+                    q: 'Q. Pro版（$9 買い切り）で増える機能は何ですか？',
+                    a: '「全重複グループの1クリック一括自動クリーン」「フォルダ一括無劣化洗浄＋自動リネーム（日付_モデル_Seed）」「自動洗浄フォルダ監視（Watch & Auto-Clean）」「Excel対応CSV/JSONカタログ出力」「カスタムNGワード辞書」など、大量作業の時間を一気に短縮する自動化機能がすべて解放されます。価格は今後の機能追加に応じて見直す場合があります（購入済みライセンスには影響しません）。',
                   },
                   {
                     q: 'Q. ローカルAI環境やGPU・SSD選びの記事はありますか？',
@@ -1623,8 +1753,8 @@ export const App: React.FC = () => {
                     a: 'Yes. Open 50,000+ or 100,000+ file folders for free with full search, duplicate/burst detection, single-group cleanup, and single-file lossless cleaning so you can verify real-world speed first.',
                   },
                   {
-                    q: 'Q. What does the $10 one-time Pro Lifetime license unlock?',
-                    a: '1-click Auto-Clean across all duplicate groups (smart best-shot ranking), batch folder lossless sanitization + auto-rename templates ({date}_{model}_{seed}), Excel-ready CSV/JSON catalog export, and custom privacy redaction keywords — valid on up to 2 PCs.',
+                    q: 'Q. What does the $9 one-time Pro Lifetime license unlock?',
+                    a: '1-click Auto-Clean across all duplicate groups, batch folder lossless sanitization + auto-rename ({date}_{model}_{seed}), Watch & Auto-Clean drop folder, Excel-ready CSV/JSON catalog export, and custom privacy redaction keywords — valid on up to 2 PCs. Pricing may be updated as new features are added (existing lifetime licenses are never affected).',
                   },
                   {
                     q: 'Q. Where can I follow updates or read dev notes?',
@@ -1664,8 +1794,8 @@ export const App: React.FC = () => {
                 <ul className="mt-6 space-y-2.5 text-xs text-slate-300">
                   {[
                     lang === 'ja'
-                      ? 'Web版：1回10枚まで一括無料洗浄＋NGワード検査＋Ctrl+V貼付'
-                      : 'Web Sandbox: Up to 10 files batch clean + custom keyword check + Ctrl+V',
+                      ? 'Web版：1回10枚まで1クリックZIP一括洗浄＋レシピカード＋Ctrl+V貼付'
+                      : 'Web Sandbox: Up to 10 files 1-click ZIP clean + safe Recipe Card + Ctrl+V',
                     lang === 'ja'
                       ? 'Desktop版：ファイル数無制限（5万枚でも爆速・LSH重複検出）'
                       : 'Desktop App: Unlimited library size (50,000+ ready w/ 7-slice LSH)',
@@ -1705,7 +1835,7 @@ export const App: React.FC = () => {
                     <Crown className="w-4 h-4" /> {t('pricing.proName')}
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[10px] font-bold">
-                    $10 ONE-TIME
+                    $9 ONE-TIME
                   </span>
                 </div>
                 <div className="mt-2 text-4xl font-extrabold text-white font-mono">
@@ -1718,8 +1848,8 @@ export const App: React.FC = () => {
                       ? '全重複・連番グループを「1クリックで一括自動クリーン」'
                       : '1-Click Auto-Clean Across All Duplicate & Burst Groups',
                     lang === 'ja'
-                      ? 'フォルダ丸ごと一括無劣化洗浄 ＋ 自動リネーム出力'
-                      : 'Batch Lossless Folder Sanitizer + Auto-Rename ({date}_{model}_{seed})',
+                      ? 'フォルダ丸ごと一括無劣化洗浄 ＋ 自動リネーム ＋ 自動洗浄フォルダ監視'
+                      : 'Batch Lossless Folder Sanitizer + Auto-Rename + Watch & Auto-Clean Drop Folder',
                     lang === 'ja'
                       ? 'プロンプト＆パラメータ一覧の一括 CSV / JSON 書き出し（Excel対応）'
                       : '1-Click Prompt & Metadata Catalog Export (Excel-ready CSV / JSON)',
@@ -1786,6 +1916,129 @@ export const App: React.FC = () => {
           <div>100% Local Processing · Zero Image Uploads · Windows 10/11 (64-bit)</div>
         </div>
       </footer>
+
+      {/* Safe Recipe Card Studio Modal */}
+      {recipeOpen && activeFile && (
+        <div
+          onClick={() => setRecipeOpen(false)}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#101521] border border-white/[0.12] rounded-2xl max-w-4xl w-full p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <div className="flex items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold text-white">{t('sandbox.recipeTitle')}</h3>
+              </div>
+              <button
+                onClick={() => setRecipeOpen(false)}
+                className="p-1 rounded-lg hover:bg-white/10 text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Live Canvas Preview */}
+            <div className="rounded-xl overflow-hidden bg-[#070a10] border border-white/[0.1] aspect-video flex items-center justify-center relative">
+              {recipePreviewUrl ? (
+                <img
+                  src={recipePreviewUrl}
+                  alt="Safe Recipe Card Preview"
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <span className="text-xs text-slate-400">Rendering preview...</span>
+              )}
+              {recipeBusy && (
+                <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded bg-black/75 text-[10px] font-mono text-slate-300">
+                  Updating...
+                </span>
+              )}
+            </div>
+
+            {/* Privacy & Editing Controls */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+              <div className="md:col-span-5 space-y-3">
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-300 mb-1.5">
+                    {t('sandbox.recipePromptMode')}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['show', t('sandbox.recipeModeShow')],
+                        ['blur', t('sandbox.recipeModeBlur')],
+                        ['hide', t('sandbox.recipeModeHide')],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        onClick={() => setRecipePromptMode(mode)}
+                        className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer transition ${
+                          recipePromptMode === mode
+                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                            : 'bg-[#090c12] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={recipeShowModels}
+                    onChange={(e) => setRecipeShowModels(e.target.checked)}
+                    className="accent-emerald-500 w-3.5 h-3.5"
+                  />
+                  {t('sandbox.recipeShowModels')}
+                </label>
+
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  {t('sandbox.recipePrivacyNote')}
+                </p>
+              </div>
+
+              <div className="md:col-span-7 space-y-1.5">
+                <label className="text-[11px] font-semibold text-slate-300 block">
+                  {t('sandbox.recipePromptEdit')}
+                </label>
+                <textarea
+                  value={recipePromptText}
+                  onChange={(e) => setRecipePromptText(e.target.value)}
+                  disabled={recipePromptMode === 'hide'}
+                  rows={4}
+                  className="w-full bg-[#090c12] border border-white/[0.1] focus:border-emerald-400 disabled:opacity-45 rounded-xl px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none resize-none"
+                />
+              </div>
+            </div>
+
+            {/* Download + Copy Actions */}
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-white/[0.08]">
+              <button
+                onClick={handleCopyRecipeCard}
+                disabled={!recipeBlob}
+                className="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] disabled:opacity-40 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <ClipboardCopy className="w-4 h-4" />
+                {t('sandbox.recipeCopyImg')}
+              </button>
+              <button
+                onClick={handleDownloadRecipeCard}
+                disabled={!recipeBlob}
+                className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-lg cursor-pointer transition"
+              >
+                <Download className="w-4 h-4" />
+                {t('sandbox.recipeDownloadPng')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Privacy Policy / Terms Modal (AdSense & User Transparency Compliance) */}
       {legalModal && (

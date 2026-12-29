@@ -1,28 +1,68 @@
-# GenVault
+<p align="center">
+  <img src="web/public/assets/og-card.png" alt="GenVault — Local AI Asset Vault & Lossless Privacy Sanitizer" width="840" />
+</p>
 
-**Local-First AI Asset Vault & Lossless Privacy Sanitizer** for ComfyUI, Stable Diffusion (A1111/Forge), FLUX, NovelAI (Stealth PNG), SwarmUI, and AI Video (Wan2.1 / VideoHelperSuite MP4).
+<h1 align="center">GenVault</h1>
 
-- **Live Web Sandbox (100% Client-Side, Zero Uploads):** [https://genvault.itatail.com](https://genvault.itatail.com)
-- **Windows Desktop Downloads (Free Unlimited Edition):** [GitHub Releases](https://github.com/Zhoushiqiao28/genvault/releases/latest)
+<p align="center">
+  <strong>Local-First AI Asset Vault, A/B Node Diff &amp; Lossless Privacy Sanitizer</strong><br />
+  ComfyUI · Stable Diffusion (A1111 / Forge) · FLUX · NovelAI Stealth PNG · Fooocus · InvokeAI · Wan2.1 MP4
+</p>
 
-## Key Features
-- **Zero-Duplication In-Place Library:** Index & watch 50,000+ local AI outputs directly in place without copying gigabytes of files.
-- **Unlimited Free Browsing & Detection:** Library size has zero cap in Free Edition — browse, search prompts/models/LoRAs, detect duplicates & seed bursts, and clean single files free forever.
-- **3-Tier Duplicate & Burst Organizer:** SHA-256 exact match, RGB-guarded 64-bit dHash visual similarity, and boilerplate-stripped seed bursts.
-- **Lossless Metadata & Stealth PNG Sanitizer:** Bit-exact stripping for PNG (including NovelAI Alpha/RGB LSB Stealth PNG), WebP, JPEG, MP4 (`udta`/`meta` zeroed `free` box), and ComfyUI `.json` path/API-key redaction — with mandatory post-export re-parse verification (`VERIFIED CLEAN`).
-- **A/B Sync-Zoom & ComfyUI Node Diff:** Up to 800% synchronized zoom, swipe curtain, tournament filmstrip, and automatic prompt / LoRA / node-by-node diffs.
-- **Optional Pro Lifetime ($10 one-time, zero subscriptions):** Unlocks 1-click Auto-Clean across all duplicate groups, batch folder sanitization, A/B Swipe + Auto Node Diff, and custom privacy redaction keywords (up to 2 PCs via Polar.sh).
+<p align="center">
+  <a href="https://genvault.itatail.com/">🌐 Live Free Web Checker (JA)</a>
+  &nbsp;·&nbsp;
+  <a href="https://genvault.itatail.com/?lang=en">🌐 Live Free Web Checker (EN)</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/Zhoushiqiao28/genvault/releases/latest">⬇️ Download Windows Free (.exe)</a>
+</p>
 
-## Local Development
+---
 
-```bash
-# Desktop (Electron + React + Vite)
-npm install
-npm test
-npm run dev
+## Why GenVault? / GenVaultとは？
 
-# Web Sandbox (Cloudflare Pages target in web/)
-cd web
-npm install
-npm run build
-```
+AI-generated PNGs, WebPs, MP4s, and ComfyUI workflow JSONs often embed sensitive local data silently inside the file:
+- Windows / macOS local username folder paths (`C:\Users\...\`)
+- **NovelAI Stealth PNG** hidden pixel LSB payloads missed by standard EXIF strippers
+- External API keys, LAN IP addresses, EXIF GPS coordinates, and device models
+
+GenVault runs **100% locally (0 bytes uploaded)** so you can inspect leaks, compare A/B node/prompt diffs, deduplicate 50,000+ outputs in-place without SSD duplication, and export verified clean files losslessly.
+
+> **日本語概要：** ComfyUI / Stable Diffusion / FLUX / NovelAI / Wan2.1 向けの完全ローカル管理＆無劣化プライバシー洗浄ツールです。ブラウザ無料版（送信0バイト・1回10枚まで1クリックZIP一括洗浄）と、5万枚超の本番フォルダを枚数無制限で無料管理できる Windows デスクトップ版を提供しています。
+
+---
+
+## Screenshots
+
+| In-Place Library & Stealth PNG Audit | A/B Sync-Zoom & ComfyUI Node Diff |
+| :---: | :---: |
+| ![Library & Inspector](web/public/assets/screen_1_library_en.png) | ![A/B Compare & Node Diff](web/public/assets/screen_4_compare_diff_en.png) |
+
+| 3-Mode Duplicate & Burst Organizer | Batch Lossless Privacy Sanitizer & Auto-Clean |
+| :---: | :---: |
+| ![Duplicates & Bursts](web/public/assets/screen_2_duplicates_en.png) | ![Lossless Privacy Sanitizer](web/public/assets/screen_5_sanitizer_en.png) |
+
+---
+
+## Free Edition vs Pro Lifetime (\$9 One-Time)
+
+| Feature | Web Free (`genvault.itatail.com`) | Desktop Free (Windows) | Desktop Pro (**\$9 One-Time**) |
+| :--- | :---: | :---: | :---: |
+| **Zero Server Uploads (100% Local)** | ✅ | ✅ | ✅ |
+| **In-Place Library Size** | Up to 10 files / drop (unlimited repeats) | **Unlimited (50,000+ ready)** | **Unlimited (50,000+ ready)** |
+| **Lossless Clean + Stealth PNG Scrub** | ✅ + 1-Click ZIP & Recipe Card | Single-file + Clean-to-Clipboard | **Batch Folder + Auto-Rename** |
+| **A/B Sync-Zoom, Swipe & Node Diff** | ✅ | ✅ **Free** | ✅ |
+| **3-Mode Duplicate / Burst Detection** | — | ✅ + Single-group cleanup | **1-Click Auto-Clean All Groups** |
+| **Watch & Auto-Clean Drop Folder** | — | — | ✅ **Automatic Clean Copy** |
+| **Custom Tags & Instant Search** | — | ✅ | ✅ |
+| **Excel CSV / JSON Metadata Catalog** | — | — | ✅ |
+| **Custom Privacy Keyword Dictionary** | ✅ (session check) | — | ✅ (persistent across Vault) |
+
+- **Pro Lifetime:** **\$9 one-time** (~¥1,350, subject to FX/tax), covers up to 2 PCs via Polar.sh with zero subscriptions and 14-day offline grace. Pricing may be updated as new features are added (existing lifetime licenses are never affected).
+
+---
+
+## Windows Installation / インストール
+
+1. Download **`GenVault-1.5.0-win-x64-portable.exe`** from [Releases](https://github.com/Zhoushiqiao28/genvault/releases/latest) (no installer required).
+2. Because this portable `.exe` is currently unsigned (solo developer), Windows SmartScreen may appear on first launch — click **"More info" → "Run anyway"** (`詳細情報` → `実行`). GenVault runs 100% locally offline with zero telemetry or image uploads.

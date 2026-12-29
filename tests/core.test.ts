@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -13,6 +14,7 @@ import {
 } from '../core/hash/dhash.js';
 import type { AssetRecord } from '../core/types.js';
 import { VaultIndexer } from '../core/indexer/vaultIndexer.js';
+import { GENVAULT_CONFIG } from '../core/license/config.js';
 import {
   activatePolarKey,
   deactivatePolarKey,
@@ -21,6 +23,12 @@ import {
 import { signLicenseKey, verifyLicenseKey } from '../core/license/licenseManager.js';
 import { parseAssetBuffer, parseAssetFile } from '../core/parsers/index.js';
 import { sanitizeFileToDir } from '../core/sanitizer/index.js';
+import { isSupportedWatchFile, validateWatchFolders } from '../core/sanitizer/watchGuard.js';
+import {
+  buildStoreZip,
+  MAX_ZIP_TOTAL_BYTES,
+  sanitizeZipEntryName,
+} from '../web/src/zipWriter.js';
 import {
   createA1111Jpeg,
   createComfyMp4,
@@ -921,5 +929,163 @@ describe('v1.4.0 2026 AI Parsers, EXIF GPS Audit, 7-Slice LSH Scale & Slim Cache
     expect(path.basename(r2.outputPath)).toMatch(/_2\.png$/);
     expect(r1.verifiedClean).toBe(true);
     expect(r2.verifiedClean).toBe(true);
+  });
+});
+
+describe('v1.5.0 Pricing Alignment, UTF-8 ZIP Writer (Windows Expand-Archive), Watch Boundary Guard & Custom Tags', () => {
+  it('unifies central config pricing to $9 and version 1.5.0', () => {
+    expect(GENVAULT_CONFIG.proPriceUsd).toBe(9);
+    expect(GENVAULT_CONFIG.appVersion).toBe('1.5.0');
+  });
+
+  it('builds UTF-8 ZIP with 0x0800 flags on both local & central headers, sanitizes names, enforces 250MB guard, and extracts cleanly via Windows Expand-Archive', async () => {
+    const used = new Set<string>();
+    expect(sanitizeZipEntryName('/../../bad:name*?.png', used)).toBe('bad_name_.png');
+    expect(sanitizeZipEntryName('Shot.PNG', used)).toBe('Shot.PNG');
+    expect(sanitizeZipEntryName('shot.png', used)).toBe('shot_2.png'); // case-insensitive collision!
+    expect(sanitizeZipEntryName('trailing.dots...', used)).toBe('trailing.dots');
+
+    const payloadA = new TextEncoder().encode('Clean PNG bytes A 日本語');
+    const payloadB = new TextEncoder().encode('Clean PNG bytes B collision');
+    const payloadJson = new TextEncoder().encode('{"ok":true,"label":"安全"}');
+
+    // Guard check (custom low limit)
+    expect(() =>
+      buildStoreZip([{ name: 'big.bin', data: new Uint8Array(64) }], 32),
+    ).toThrow(/ZIP_LIMIT_EXCEEDED/);
+    expect(MAX_ZIP_TOTAL_BYTES).toBe(250 * 1024 * 1024);
+
+    const zip = buildStoreZip([
+      { name: '星降る図書館_clean.png', data: payloadA },
+      { name: '衝突テスト.PNG', data: payloadA },
+      { name: '衝突テスト.png', data: payloadB },
+      { name: '/unsafe/日本語データ.json', data: payloadJson },
+    ]);
+
+    expect(zip.entryNames).toEqual([
+      '星降る図書館_clean.png',
+      '衝突テスト.PNG',
+      '衝突テスト_2.png',
+      '日本語データ.json',
+    ]);
+
+    // Verify 0x0800 UTF-8 bit flag in BOTH Local File Header (PK\x03\x04) and Central Directory Header (PK\x01\x02)
+    const dv = new DataView(zip.bytes.buffer, zip.bytes.byteOffset, zip.bytes.byteLength);
+    expect(dv.getUint32(0, true)).toBe(0x04034b50);
+    expect(dv.getUint16(6, true) & 0x0800).toBe(0x0800);
+
+    // Locate first Central Directory Header signature (0x02014b50)
+    let cdOffset = -1;
+    for (let i = 0; i <= zip.bytes.length - 4; i++) {
+      if (dv.getUint32(i, true) === 0x02014b50) {
+        cdOffset = i;
+        break;
+      }
+    }
+    expect(cdOffset).toBeGreaterThan(0);
+    expect(dv.getUint16(cdOffset + 8, true) & 0x0800).toBe(0x0800);
+
+    // Real Windows PowerShell Expand-Archive round-trip verifying zero Japanese mojibake!
+    if (process.platform === 'win32') {
+      const zipDir = path.join(tmpDir, 'zip_expand_test');
+      const extractDir = path.join(zipDir, 'out');
+      await fs.mkdir(extractDir, { recursive: true });
+      const zipPath = path.join(zipDir, 'genvault_test.zip');
+      await fs.writeFile(zipPath, zip.bytes);
+
+      execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Expand-Archive -LiteralPath '${zipPath}' -DestinationPath '${extractDir}' -Force`,
+        ],
+        { stdio: 'pipe' },
+      );
+
+      const extractedFiles = await fs.readdir(extractDir);
+      expect(extractedFiles).toContain('星降る図書館_clean.png');
+      expect(extractedFiles).toContain('衝突テスト_2.png');
+      expect(extractedFiles).toContain('日本語データ.json');
+
+      const readBackA = await fs.readFile(path.join(extractDir, '星降る図書館_clean.png'));
+      const readBackB = await fs.readFile(path.join(extractDir, '衝突テスト_2.png'));
+      const readBackJson = await fs.readFile(path.join(extractDir, '日本語データ.json'));
+      expect(Buffer.compare(readBackA, Buffer.from(payloadA))).toBe(0);
+      expect(Buffer.compare(readBackB, Buffer.from(payloadB))).toBe(0);
+      expect(Buffer.compare(readBackJson, Buffer.from(payloadJson))).toBe(0);
+    }
+  });
+
+  it('enforces strict path.relative() boundaries in Watch & Auto-Clean (blocks nesting, allows sibling prefix, filters temp files)', async () => {
+    const base = path.join(tmpDir, 'watch_boundary');
+    const out = path.join(base, 'output');
+    const outChild = path.join(out, 'clean');
+    const outSibling = path.join(base, 'output_clean');
+    const vaultRoot = path.join(base, 'my_vault');
+    const insideVault = path.join(vaultRoot, 'exports');
+    await fs.mkdir(outChild, { recursive: true });
+    await fs.mkdir(outSibling, { recursive: true });
+    await fs.mkdir(insideVault, { recursive: true });
+
+    // Reject identical
+    expect((await validateWatchFolders(out, out)).ok).toBe(false);
+    // Reject source -> nested child output
+    expect((await validateWatchFolders(out, outChild)).ok).toBe(false);
+    // Reject nested source -> parent output
+    expect((await validateWatchFolders(outChild, out)).ok).toBe(false);
+    // ALLOW distinct sibling prefix (`output` vs `output_clean` — breaks naive startsWith!)
+    const siblingRes = await validateWatchFolders(out, outSibling, vaultRoot);
+    expect(siblingRes.ok).toBe(true);
+    expect(siblingRes.warningVaultOverlap).toBe(false);
+
+    // Warn when outputDir is inside currently open Vault folder
+    const overlapRes = await validateWatchFolders(out, insideVault, vaultRoot);
+    expect(overlapRes.ok).toBe(true);
+    expect(overlapRes.warningVaultOverlap).toBe(true);
+
+    // Extension & temp file filters
+    expect(isSupportedWatchFile('C:\\drop\\art.png')).toBe(true);
+    expect(isSupportedWatchFile('C:\\drop\\ART.JPG')).toBe(true);
+    expect(isSupportedWatchFile('C:\\drop\\workflow.json')).toBe(true);
+    expect(isSupportedWatchFile('C:\\drop\\download.crdownload')).toBe(false);
+    expect(isSupportedWatchFile('C:\\drop\\saving.tmp')).toBe(false);
+    expect(isSupportedWatchFile('C:\\drop\\saving.part')).toBe(false);
+    expect(isSupportedWatchFile('C:\\drop\\.hidden.png')).toBe(false);
+    expect(isSupportedWatchFile('C:\\drop\\readme.txt')).toBe(false);
+  });
+
+  it('persists custom userTags and indexes them in Vault search', async () => {
+    const tagVault = path.join(tmpDir, 'tag_vault');
+    await fs.mkdir(tagVault, { recursive: true });
+    const imgPath = path.join(tagVault, 'tagged_sample.png');
+    await fs.writeFile(imgPath, await createGradientPng(64, 64, [10, 20, 30], [80, 90, 100]));
+
+    const idx = new VaultIndexer(
+      path.join(tmpDir, 'tag-cache.json'),
+      path.join(tmpDir, 'tag-thumbs'),
+    );
+    const { assets } = await idx.indexFolder(tagVault, false, undefined, {
+      generateThumbs: false,
+      checkStealthPng: false,
+    });
+    expect(assets.length).toBe(1);
+
+    await idx.setAssetTriage(assets[0].id, { userTags: ['SNS投稿済', 'ClientA'] });
+    const hits = idx.searchAssets({
+      query: 'SNS投稿済',
+      generator: 'all',
+      format: 'all',
+      model: '',
+      lora: '',
+      minRating: 0,
+      onlyPicked: false,
+      onlyPrivacyAlerts: false,
+      onlyHasWorkflow: false,
+      sortBy: 'mtime_desc',
+      groupBursts: false,
+    });
+    expect(hits.length).toBe(1);
+    expect(hits[0].userTags).toEqual(['SNS投稿済', 'ClientA']);
   });
 });

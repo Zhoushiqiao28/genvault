@@ -11,20 +11,25 @@ import {
   FolderOpen,
   GitCompareArrows,
   Maximize2,
+  Plus,
   ScanSearch,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Star,
+  Tag,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { AssetRecord } from '../../core/types.js';
 
 interface InspectorPanelProps {
   asset: AssetRecord | null;
+  existingTags: string[];
   t: (k: string, v?: Record<string, string | number>) => string;
   onRate: (id: string, rating: number) => void;
   onTogglePick: (id: string) => void;
+  onUpdateTags: (id: string, tags: string[]) => void;
   onSetCompareA: (id: string) => void;
   onSetCompareB: (id: string) => void;
   onSanitizeOne: (id: string) => void;
@@ -44,9 +49,11 @@ function formatBytes(bytes: number): string {
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   asset,
+  existingTags,
   t,
   onRate,
   onTogglePick,
+  onUpdateTags,
   onSetCompareA,
   onSetCompareB,
   onSanitizeOne,
@@ -61,12 +68,44 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [showRawJson, setShowRawJson] = useState(false);
   const [lazyRawJson, setLazyRawJson] = useState('');
   const [videoFailed, setVideoFailed] = useState(false);
+  const [tagInput, setTagInput] = useState('');
 
   useEffect(() => {
     setVideoFailed(false);
     setShowRawJson(false);
     setLazyRawJson('');
+    setTagInput('');
   }, [asset?.id]);
+
+  const addTagsFromRaw = (raw: string) => {
+    if (!asset) return;
+    const incoming = raw
+      .split(/[,、\n]/)
+      .map((s) => s.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    if (incoming.length === 0) return;
+
+    const existingLower = new Set(asset.userTags.map((tg) => tg.toLowerCase()));
+    const next = [...asset.userTags];
+    for (const tg of incoming) {
+      if (!existingLower.has(tg.toLowerCase())) {
+        existingLower.add(tg.toLowerCase());
+        next.push(tg);
+      }
+    }
+    if (next.length !== asset.userTags.length) {
+      onUpdateTags(asset.id, next);
+    }
+    setTagInput('');
+  };
+
+  const removeTag = (tagToRemove: string) => {
+    if (!asset) return;
+    onUpdateTags(
+      asset.id,
+      asset.userTags.filter((tg) => tg.toLowerCase() !== tagToRemove.toLowerCase()),
+    );
+  };
 
   const loadRawWorkflowText = async (): Promise<string> => {
     if (!asset) return '';
@@ -283,6 +322,92 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           )}
         </div>
+
+        {/* Custom Tags Block */}
+        <section className="rounded-lg p-3 bg-[#151c2c]/70 border border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold flex items-center gap-1.5 text-slate-300">
+              <Tag className="w-3 h-3 text-indigo-300" />
+              {t('inspector.tagsTitle')}
+            </span>
+            {asset.userTags.length > 0 && (
+              <span className="text-[10px] font-mono text-slate-500">{asset.userTags.length}</span>
+            )}
+          </div>
+
+          {asset.userTags.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {asset.userTags.map((tg) => (
+                <span
+                  key={tg}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/35 text-indigo-100 text-[11px]"
+                >
+                  <span>{tg}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeTag(tg)}
+                    className="text-indigo-300 hover:text-white cursor-pointer"
+                    aria-label={`Remove ${tg}`}
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              addTagsFromRaw(tagInput);
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <input
+              type="text"
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              onKeyDown={(e) => {
+                // Stop propagation so Space/Arrow/0-5 global shortcuts never fire while editing tags
+                e.stopPropagation();
+              }}
+              placeholder={t('inspector.tagsPlaceholder')}
+              className="flex-1 bg-[#090c12] border border-white/[0.1] focus:border-indigo-400 rounded-md px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="p-1 rounded-md bg-white/[0.08] hover:bg-indigo-600/60 text-slate-200 cursor-pointer transition"
+              title="Add tag"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </form>
+
+          {(() => {
+            const currentLower = new Set(asset.userTags.map((tg) => tg.toLowerCase()));
+            const suggestions = existingTags
+              .filter((tg) => !currentLower.has(tg.toLowerCase()))
+              .slice(0, 6);
+            if (suggestions.length === 0) return null;
+            return (
+              <div className="pt-0.5 space-y-1">
+                <div className="text-[10px] text-slate-500">{t('inspector.tagsSuggestions')}</div>
+                <div className="flex flex-wrap gap-1">
+                  {suggestions.map((sg) => (
+                    <button
+                      key={sg}
+                      type="button"
+                      onClick={() => addTagsFromRaw(sg)}
+                      className="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-indigo-500/25 border border-white/[0.08] text-[10px] text-slate-300 hover:text-indigo-200 cursor-pointer transition"
+                    >
+                      + {sg}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+        </section>
 
         {/* Privacy Audit Block */}
         <section

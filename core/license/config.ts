@@ -6,7 +6,7 @@
  * Google AdSense unit is ready, paste the public IDs/URLs here and rebuild.
  */
 export const GENVAULT_CONFIG = {
-  appVersion: '1.4.0',
+  appVersion: '1.5.0',
   webAppUrl: 'https://genvault.itatail.com',
   blogUrl: 'https://itatail.com',
   githubRepoUrl: 'https://github.com/Zhoushiqiao28/genvault',
@@ -14,9 +14,9 @@ export const GENVAULT_CONFIG = {
   /** Optional: Fill once approved on Microsoft Store for zero-SmartScreen MSIX download */
   microsoftStoreUrl: '',
 
-  /** Pro Lifetime Pricing ($10 one-time / ~¥1,500) */
-  proPriceUsd: 10,
-  proPriceJpy: 1500,
+  /** Pro Lifetime Pricing ($9 one-time / ~¥1,350 depending on FX & tax) */
+  proPriceUsd: 9,
+  proPriceJpy: 1350,
 
   /**
    * Polar.sh Merchant of Record & Device-Limited License Key API (Public IDs — safe in client)

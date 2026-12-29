@@ -148,6 +148,27 @@ export interface SanitizeResult {
   error?: string;
 }
 
+export interface AutoCleanWatchConfig {
+  enabled: boolean;
+  sourceDir: string;
+  outputDir: string;
+  renamePattern: 'suffix' | 'date_model_seed' | 'generator_seed';
+  filenameSuffix: string;
+  stripStealth: boolean;
+  sanitizeJsonPaths: boolean;
+}
+
+export interface AutoCleanWatchEvent {
+  timestamp: number;
+  kind: 'cleaned' | 'error' | 'stopped';
+  sourceFile: string;
+  outputPath?: string;
+  bytesBefore?: number;
+  bytesAfter?: number;
+  verifiedClean?: boolean;
+  message?: string;
+}
+
 export interface PromptDiffToken {
   token: string;
   status: 'unchanged' | 'added' | 'removed' | 'weight_changed';

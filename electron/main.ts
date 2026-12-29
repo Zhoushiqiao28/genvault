@@ -32,7 +32,14 @@ import {
   stripPngBuffer,
   stripWebpBuffer,
 } from '../core/sanitizer/index.js';
+import {
+  isSupportedWatchFile,
+  sanitizeWithBusyRetry,
+  validateWatchFolders,
+} from '../core/sanitizer/watchGuard.js';
 import type {
+  AutoCleanWatchConfig,
+  AutoCleanWatchEvent,
   BurstSensitivity,
   LicenseStatus,
   SanitizeOptions,
@@ -54,7 +61,155 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null;
 let indexer: VaultIndexer;
 let watcher: FSWatcher | null = null;
+let autoCleanWatcher: FSWatcher | null = null;
+let autoCleanHealthTimer: NodeJS.Timeout | null = null;
 let licenseStatus: LicenseStatus = verifyLicenseKey(undefined);
+
+const DEFAULT_AUTO_CLEAN_WATCH: AutoCleanWatchConfig = {
+  enabled: false,
+  sourceDir: '',
+  outputDir: '',
+  renamePattern: 'suffix',
+  filenameSuffix: '_clean',
+  stripStealth: true,
+  sanitizeJsonPaths: true,
+};
+
+function emitAutoCleanEvent(evt: AutoCleanWatchEvent) {
+  mainWindow?.webContents.send('autoClean:event', evt);
+}
+
+async function stopAutoCleanWatcher(persistDisabled = false, reasonMessage?: string) {
+  if (autoCleanHealthTimer) {
+    clearInterval(autoCleanHealthTimer);
+    autoCleanHealthTimer = null;
+  }
+  if (autoCleanWatcher) {
+    const w = autoCleanWatcher;
+    autoCleanWatcher = null;
+    await w.close().catch(() => {});
+  }
+  if (persistDisabled) {
+    const cur = indexer.getUserState().autoCleanWatch ?? DEFAULT_AUTO_CLEAN_WATCH;
+    if (cur.enabled) {
+      await indexer.updateUserState({ autoCleanWatch: { ...cur, enabled: false } });
+    }
+  }
+  if (reasonMessage) {
+    emitAutoCleanEvent({
+      timestamp: Date.now(),
+      kind: 'stopped',
+      sourceFile: '',
+      message: reasonMessage,
+    });
+  }
+}
+
+async function startAutoCleanWatcher(cfg: AutoCleanWatchConfig): Promise<{
+  ok: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+  warningVaultOverlap: boolean;
+}> {
+  await stopAutoCleanWatcher(false);
+  if (!cfg.enabled || !licenseStatus.isPro) {
+    return { ok: true, warningVaultOverlap: false };
+  }
+
+  const validation = await validateWatchFolders(
+    cfg.sourceDir,
+    cfg.outputDir,
+    indexer.getRootFolder(),
+  );
+  if (!validation.ok) {
+    return {
+      ok: false,
+      errorCode: validation.errorCode,
+      errorMessage:
+        validation.errorCode === 'SAME_OR_NESTED'
+          ? 'Source and output folders cannot be the same or nested inside each other.'
+          : 'Please select both source and output folders.',
+      warningVaultOverlap: false,
+    };
+  }
+
+  // Verify source folder exists before attaching watcher
+  try {
+    const st = await fs.stat(cfg.sourceDir);
+    if (!st.isDirectory()) throw new Error('NOT_A_DIRECTORY');
+  } catch {
+    return {
+      ok: false,
+      errorCode: 'SOURCE_UNAVAILABLE',
+      errorMessage: 'Watched source folder does not exist or is disconnected.',
+      warningVaultOverlap: validation.warningVaultOverlap,
+    };
+  }
+
+  await fs.mkdir(cfg.outputDir, { recursive: true });
+
+  const w = chokidar.watch(cfg.sourceDir, {
+    depth: 0,
+    ignored: /(^|[\/\\])\../,
+    persistent: true,
+    ignoreInitial: true,
+    awaitWriteFinish: { stabilityThreshold: 500, pollInterval: 100 },
+  });
+
+  w.on('add', async (filePath) => {
+    if (!licenseStatus.isPro || !isSupportedWatchFile(filePath)) return;
+    try {
+      const result = await sanitizeWithBusyRetry(filePath, {
+        outputDir: cfg.outputDir,
+        stripMetadata: true,
+        stripStealth: cfg.stripStealth,
+        sanitizeJsonPaths: cfg.sanitizeJsonPaths,
+        customKeywords: indexer.getUserState().customKeywords ?? [],
+        preserveSubfolders: false,
+        filenameSuffix: cfg.filenameSuffix,
+        renamePattern: cfg.renamePattern,
+      });
+      emitAutoCleanEvent({
+        timestamp: Date.now(),
+        kind: result.verifiedClean ? 'cleaned' : 'error',
+        sourceFile: path.basename(filePath),
+        outputPath: result.outputPath,
+        bytesBefore: result.bytesBefore,
+        bytesAfter: result.bytesAfter,
+        verifiedClean: result.verifiedClean,
+        message: result.error,
+      });
+    } catch (err) {
+      emitAutoCleanEvent({
+        timestamp: Date.now(),
+        kind: 'error',
+        sourceFile: path.basename(filePath),
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  w.on('error', (err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    stopAutoCleanWatcher(true, `Watcher stopped due to folder error: ${msg}`).catch(() => {});
+  });
+
+  // Periodic health check so deleted folder / unplugged USB drive stops cleanly
+  autoCleanHealthTimer = setInterval(async () => {
+    try {
+      const st = await fs.stat(cfg.sourceDir);
+      if (!st.isDirectory()) throw new Error('Removed');
+    } catch {
+      await stopAutoCleanWatcher(
+        true,
+        'Watched folder was removed or disconnected — Auto-Clean Watch stopped safely.',
+      );
+    }
+  }, 5000);
+
+  autoCleanWatcher = w;
+  return { ok: true, warningVaultOverlap: validation.warningVaultOverlap };
+}
 
 function getUserDataPaths() {
   const userData = app.getPath('userData');
@@ -333,6 +488,18 @@ function registerIpc() {
       licenseStatus = makeFreeLicenseStatus();
     }
 
+    const storedWatch = userState.autoCleanWatch ?? DEFAULT_AUTO_CLEAN_WATCH;
+    if (storedWatch.enabled && licenseStatus.isPro) {
+      const started = await startAutoCleanWatcher(storedWatch);
+      if (!started.ok) {
+        await indexer.updateUserState({
+          autoCleanWatch: { ...storedWatch, enabled: false },
+        });
+      }
+    } else if (storedWatch.enabled && !licenseStatus.isPro) {
+      await stopAutoCleanWatcher(true);
+    }
+
     return {
       version: app.getVersion(),
       license: licenseStatus,
@@ -342,6 +509,7 @@ function registerIpc() {
       recentFolders: userState.recentFolders ?? [],
       lastOutputDir: userState.lastOutputDir ?? '',
       burstSensitivity: userState.burstSensitivity ?? 'balanced',
+      autoCleanWatch: indexer.getUserState().autoCleanWatch ?? DEFAULT_AUTO_CLEAN_WATCH,
       checkoutUrl: GENVAULT_CONFIG.polarCheckoutUrl,
     };
   });
@@ -611,6 +779,69 @@ function registerIpc() {
     },
   );
 
+  ipcMain.handle('autoClean:getConfig', async () => {
+    const cfg = indexer.getUserState().autoCleanWatch ?? DEFAULT_AUTO_CLEAN_WATCH;
+    const validation =
+      cfg.sourceDir && cfg.outputDir
+        ? await validateWatchFolders(cfg.sourceDir, cfg.outputDir, indexer.getRootFolder())
+        : { ok: true, warningVaultOverlap: false };
+    return {
+      config: cfg,
+      active: Boolean(autoCleanWatcher),
+      warningVaultOverlap: validation.warningVaultOverlap,
+    };
+  });
+
+  ipcMain.handle('autoClean:setConfig', async (_evt, nextCfg: AutoCleanWatchConfig) => {
+    if (nextCfg.enabled && !licenseStatus.isPro) {
+      return {
+        ok: false,
+        config: { ...nextCfg, enabled: false },
+        active: false,
+        warningVaultOverlap: false,
+        errorCode: 'PRO_REQUIRED',
+        errorMessage: 'Watch & Auto-Clean Folder requires GenVault Pro.',
+      };
+    }
+
+    if (!nextCfg.enabled) {
+      await stopAutoCleanWatcher(false);
+      await indexer.updateUserState({ autoCleanWatch: { ...nextCfg, enabled: false } });
+      const v =
+        nextCfg.sourceDir && nextCfg.outputDir
+          ? await validateWatchFolders(nextCfg.sourceDir, nextCfg.outputDir, indexer.getRootFolder())
+          : { ok: true, warningVaultOverlap: false };
+      return {
+        ok: true,
+        config: { ...nextCfg, enabled: false },
+        active: false,
+        warningVaultOverlap: v.warningVaultOverlap,
+      };
+    }
+
+    const res = await startAutoCleanWatcher(nextCfg);
+    if (!res.ok) {
+      const disabled = { ...nextCfg, enabled: false };
+      await indexer.updateUserState({ autoCleanWatch: disabled });
+      return {
+        ok: false,
+        config: disabled,
+        active: false,
+        warningVaultOverlap: res.warningVaultOverlap,
+        errorCode: res.errorCode,
+        errorMessage: res.errorMessage,
+      };
+    }
+
+    await indexer.updateUserState({ autoCleanWatch: nextCfg });
+    return {
+      ok: true,
+      config: nextCfg,
+      active: Boolean(autoCleanWatcher),
+      warningVaultOverlap: res.warningVaultOverlap,
+    };
+  });
+
   ipcMain.handle('vault:revealInExplorer', (_evt, filePath: string) => {
     shell.showItemInFolder(filePath);
   });
@@ -788,6 +1019,7 @@ function registerIpc() {
       ).catch(() => {});
     }
     licenseStatus = makeFreeLicenseStatus();
+    await stopAutoCleanWatcher(true);
     await indexer.updateUserState({ licenseKey: undefined, polarLicense: undefined });
     return licenseStatus;
   });
@@ -807,5 +1039,6 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (watcher) watcher.close().catch(() => {});
+  stopAutoCleanWatcher(false).catch(() => {});
   if (process.platform !== 'darwin') app.quit();
 });

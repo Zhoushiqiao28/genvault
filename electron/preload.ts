@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   AssetDiffReport,
   AssetRecord,
+  AutoCleanWatchConfig,
+  AutoCleanWatchEvent,
   BurstGroup,
   BurstSensitivity,
   LicenseStatus,
@@ -21,6 +23,7 @@ export interface GenVaultApi {
     recentFolders: string[];
     lastOutputDir: string;
     burstSensitivity: BurstSensitivity;
+    autoCleanWatch: AutoCleanWatchConfig;
     checkoutUrl: string;
   }>;
   pickFolder: () => Promise<string | null>;
@@ -63,6 +66,20 @@ export interface GenVaultApi {
     ids: string[],
     options: Omit<SanitizeOptions, 'baseDir'>,
   ) => Promise<SanitizeResult[]>;
+  getAutoCleanConfig: () => Promise<{
+    config: AutoCleanWatchConfig;
+    active: boolean;
+    warningVaultOverlap: boolean;
+  }>;
+  setAutoCleanConfig: (config: AutoCleanWatchConfig) => Promise<{
+    ok: boolean;
+    config: AutoCleanWatchConfig;
+    active: boolean;
+    warningVaultOverlap: boolean;
+    errorCode?: string;
+    errorMessage?: string;
+  }>;
+  onAutoCleanEvent: (cb: (evt: AutoCleanWatchEvent) => void) => () => void;
   revealInExplorer: (filePath: string) => Promise<void>;
   openPath: (dirPath: string) => Promise<string>;
   copyCleanImage: (id: string) => Promise<{
@@ -125,6 +142,13 @@ const api: GenVaultApi = {
   getPathForFile: (file) => webUtils.getPathForFile(file),
   exportCatalog: (ids, format) => ipcRenderer.invoke('vault:exportCatalog', ids, format),
   sanitize: (ids, options) => ipcRenderer.invoke('vault:sanitize', ids, options),
+  getAutoCleanConfig: () => ipcRenderer.invoke('autoClean:getConfig'),
+  setAutoCleanConfig: (config) => ipcRenderer.invoke('autoClean:setConfig', config),
+  onAutoCleanEvent: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, data: AutoCleanWatchEvent) => cb(data);
+    ipcRenderer.on('autoClean:event', handler);
+    return () => ipcRenderer.removeListener('autoClean:event', handler);
+  },
   revealInExplorer: (filePath) => ipcRenderer.invoke('vault:revealInExplorer', filePath),
   openPath: (dirPath) => ipcRenderer.invoke('vault:openPath', dirPath),
   copyCleanImage: (id) => ipcRenderer.invoke('vault:copyCleanImage', id),

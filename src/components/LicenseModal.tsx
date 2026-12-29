@@ -96,6 +96,7 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
             {[
               t('license.featAutoClean'),
               t('license.featBatchSanitize'),
+              t('license.featAutoWatch'),
               t('license.featCatalogExport'),
               t('license.featCustomKeywords'),
               t('license.featTwoDevices'),

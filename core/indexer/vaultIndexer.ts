@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
   AssetRecord,
+  AutoCleanWatchConfig,
   BurstGroup,
   BurstSensitivity,
   SearchFilter,
@@ -29,6 +30,7 @@ export interface PersistedUserState {
   recentFolders?: string[];
   lastOutputDir?: string;
   burstSensitivity?: BurstSensitivity;
+  autoCleanWatch?: AutoCleanWatchConfig;
 }
 
 interface CachedEntry {
