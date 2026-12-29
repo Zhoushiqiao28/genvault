@@ -25,7 +25,8 @@ import {
 } from 'lucide-react';
 import { compareMetadata } from '@core/diff/diffEngine.js';
 import { GENVAULT_CONFIG } from '@core/license/config.js';
-import { sanitizeJsonObject } from '@core/parsers/privacyScanner.js';
+import { extractFindingSnippet, sanitizeJsonObject } from '@core/parsers/privacyScanner.js';
+import type { MediaFormat, PrivacyFinding } from '@core/types.js';
 import { AdSlot } from './components/AdSlot.js';
 import {
   analyzeBrowserFile,
@@ -40,6 +41,201 @@ function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function describeFinding(
+  pf: PrivacyFinding,
+  format: MediaFormat,
+  lang: WebLang,
+): { title: string; location: string; why: string } {
+  const chunkLoc =
+    pf.field === 'pixel_lsb'
+      ? lang === 'ja'
+        ? '画像ピクセルの不可視ビット (Alpha / RGB LSB)'
+        : 'Invisible pixel bits (Alpha / RGB LSB)'
+      : pf.field.startsWith('EXIF:')
+        ? lang === 'ja'
+          ? `画像ヘッダ内の EXIF データ (${pf.field})`
+          : `Embedded EXIF header (${pf.field})`
+        : format === 'json'
+          ? lang === 'ja'
+            ? 'ワークフローJSONファイル内のテキスト'
+            : 'Inside ComfyUI workflow JSON text'
+          : lang === 'ja'
+            ? `${format.toUpperCase()}画像ファイルの裏側メタデータ (${pf.field} チャンク)`
+            : `Hidden text chunk inside ${format.toUpperCase()} file (${pf.field})`;
+
+  if (lang === 'ja') {
+    switch (pf.type) {
+      case 'windows_path':
+        return {
+          title: 'WindowsのPCユーザー名・フォルダパスが露出',
+          location: chunkLoc,
+          why: '見た目は普通の画像でも裏側にPC本名（例: TaroYamada）や作業フォルダ構成が残っており、SNS/BOOTH公開時に第三者から読み取られます。',
+        };
+      case 'unix_path':
+        return {
+          title: 'Mac / Linuxのユーザー名パスが露出',
+          location: chunkLoc,
+          why: 'ホームディレクトリ名（ユーザー名）やローカル作業パスが画像・JSONの裏側にそのまま残っています。',
+        };
+      case 'stealth_metadata':
+        return {
+          title: 'ステルスPNG（ピクセル埋め込み隠しデータ）を検出',
+          location: chunkLoc,
+          why: '通常のEXIF削除やSNS変換では消えない特殊な隠し領域にプロンプト・設定が埋め込まれています。',
+        };
+      case 'api_key':
+        return {
+          title: '外部サービスのAPIキー（秘密鍵）が露出',
+          location: chunkLoc,
+          why: 'このまま共有すると第三者にAPIを不正利用され、高額請求やアカウント停止に繋がる恐れがあります。',
+        };
+      case 'local_ip':
+        return {
+          title: '自宅・社内のローカルIPアドレスが露出',
+          location: chunkLoc,
+          why: '自宅ネットワーク構成やローカルサーバーの接続先IPがそのまま記録されています。',
+        };
+      case 'email':
+        return {
+          title: 'メールアドレスが露出',
+          location: chunkLoc,
+          why: '個人のメールアドレスがメタデータ内に含まれています。',
+        };
+      case 'exif_gps':
+        return {
+          title: 'EXIF GPS位置情報（撮影場所の緯度・経度）が露出',
+          location: chunkLoc,
+          why: '撮影した自宅や現在地が地図上で特定される危険があります。',
+        };
+      case 'device_info':
+        return {
+          title: '撮影端末・カメラ機種名が露出',
+          location: chunkLoc,
+          why: '使用しているスマートフォンやカメラの機種情報が残っています。',
+        };
+      case 'custom_keyword':
+        return {
+          title: 'あなたが指定したNGワードを検出',
+          location: chunkLoc,
+          why: '本名や非公開案件名など、公開前に消したい指定ワードが内部データに含まれています。',
+        };
+    }
+  }
+
+  switch (pf.type) {
+    case 'windows_path':
+      return {
+        title: 'Windows Username & Local Folder Path Exposed',
+        location: chunkLoc,
+        why: 'Even though the image looks normal, your PC username and folder paths are buried inside the file and readable by anyone after upload.',
+      };
+    case 'unix_path':
+      return {
+        title: 'Mac / Linux Home Username Path Exposed',
+        location: chunkLoc,
+        why: 'Your local username and directory structure are stored inside the file metadata.',
+      };
+    case 'stealth_metadata':
+      return {
+        title: 'Stealth PNG (Pixel-Embedded Hidden Metadata)',
+        location: chunkLoc,
+        why: 'Standard EXIF removers miss this! Hidden prompts are encoded into pixel Alpha/RGB least-significant bits.',
+      };
+    case 'api_key':
+      return {
+        title: 'Secret API Key / Access Token Exposed',
+        location: chunkLoc,
+        why: 'Sharing this file lets anyone steal your API key and incur unauthorized charges.',
+      };
+    case 'local_ip':
+      return {
+        title: 'Private Local Network IP Address Exposed',
+        location: chunkLoc,
+        why: 'Your internal LAN IP / local server address is recorded inside the workflow.',
+      };
+    case 'email':
+      return {
+        title: 'Email Address Exposed',
+        location: chunkLoc,
+        why: 'A personal email address was found inside the embedded metadata.',
+      };
+    case 'exif_gps':
+      return {
+        title: 'EXIF GPS Location Coordinates Exposed',
+        location: chunkLoc,
+        why: 'Exact shooting coordinates are embedded and can reveal your home or current location.',
+      };
+    case 'device_info':
+      return {
+        title: 'Camera / Device Model Metadata Exposed',
+        location: chunkLoc,
+        why: 'Your phone or camera hardware model name is stored in the EXIF header.',
+      };
+    case 'custom_keyword':
+      return {
+        title: 'Custom Redaction Keyword Matched',
+        location: chunkLoc,
+        why: 'One of your watched private keywords was detected inside this file.',
+      };
+  }
+}
+
+function getDemoInfo(name: string, lang: WebLang): { shortLabel: string; explain: string } | null {
+  if (name === 'cyber_rooftop_0001.png') {
+    return lang === 'ja'
+      ? {
+          shortLabel: '① 本名パス漏洩PNG',
+          explain:
+            '見た目は普通のPNG画像ですが、ファイル裏側の ComfyUI 設定に「C:\\Users\\TaroYamada\\...」というPC本名パスが隠れています。右の赤枠と下の洗浄ボタンを体験してみてください。',
+        }
+      : {
+          shortLabel: '#1 Path Leak PNG',
+          explain:
+            'Looks like a normal PNG, yet hides a Windows username path (C:\\Users\\TaroYamada\\...) inside its ComfyUI metadata chunks. Inspect the red highlights on the right, then click Clean.',
+        };
+  }
+  if (name === 'starlight_library_stealth.png') {
+    return lang === 'ja'
+      ? {
+          shortLabel: '② ステルスPNG (隠しデータ)',
+          explain:
+            'NovelAI等の「ステルスPNG」サンプルです。通常のテキスト欄が空でも、ピクセルの不可視ビットにプロンプトが隠れており、GenVaultが自動検出＆無劣化スクラブします。',
+        }
+      : {
+          shortLabel: '#2 Stealth PNG',
+          explain:
+            'A NovelAI-style Stealth PNG sample. Even without standard text chunks, hidden metadata lives inside pixel LSB bits — GenVault detects and scrubs it automatically.',
+        };
+  }
+  if (name === 'production_pipeline_dirty.json') {
+    return lang === 'ja'
+      ? {
+          shortLabel: '③ APIキー＆IP漏洩JSON',
+          explain:
+            'ComfyUIワークフローJSONのサンプルです。本名パス・OpenAI APIキー（sk-proj-...）・自宅IP（192.168.1.42）の3つを検出し、JSON構造を壊さずに安全に伏せ字化します。',
+        }
+      : {
+          shortLabel: '#3 API Key JSON',
+          explain:
+            'A ComfyUI workflow JSON leaking a local username path, an API key (sk-proj-...), and a LAN IP (192.168.1.42). GenVault redacts only the secrets while keeping valid JSON.',
+        };
+  }
+  if (name === 'cyber_rooftop_variantB_golden.png') {
+    return lang === 'ja'
+      ? {
+          shortLabel: '④ A/B比較用 (差分デモ)',
+          explain:
+            '①の設定違いバージョンです。上の「A/B 同期ズーム & ノード差分」タブを押すと、プロンプト重み・LoRA強度・Stepsの違い14件が自動で色分け表示されます。',
+        }
+      : {
+          shortLabel: '#4 A/B Diff Sample',
+          explain:
+            'A tweaked variant of #1. Switch to the "A/B Sync-Zoom & Node Diff" tab above to see 14 highlighted prompt, LoRA strength, and KSampler node changes automatically.',
+        };
+  }
+  return null;
 }
 
 export const App: React.FC = () => {
@@ -82,9 +278,20 @@ export const App: React.FC = () => {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedNeg, setCopiedNeg] = useState(false);
   const [overflowExtraCount, setOverflowExtraCount] = useState(0);
+  const [customKwInput, setCustomKwInput] = useState('');
+  const [batchBusy, setBatchBusy] = useState(false);
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const parsedCustomKeywords = useMemo(
+    () =>
+      customKwInput
+        .split(/[,、\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [customKwInput],
+  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -94,11 +301,12 @@ export const App: React.FC = () => {
   const ingestFileList = useCallback(
     async (
       rawFiles: Array<{ name: string; bytes: Uint8Array }>,
-      options?: { replaceExisting?: boolean; markDemo?: boolean },
+      options?: { replaceExisting?: boolean; markDemo?: boolean; keywords?: string[] },
     ) => {
+      const kws = options?.keywords ?? parsedCustomKeywords;
       const analyzed: WebAnalyzedFile[] = [];
       for (const rf of rawFiles) {
-        const item = await analyzeBrowserFile(rf.name, rf.bytes);
+        const item = await analyzeBrowserFile(rf.name, rf.bytes, kws);
         analyzed.push(item);
       }
       if (analyzed.length === 0) return;
@@ -108,10 +316,16 @@ export const App: React.FC = () => {
       setActiveId(analyzed[0].id);
       setCleanResult(null);
 
+      // Pair cyber_rooftop_0001 + variantB_golden in demo mode; otherwise first two still images
       const imgs = analyzed.filter(
         (a) => a.objectUrl && (a.format === 'png' || a.format === 'webp' || a.format === 'jpeg'),
       );
-      if (imgs.length >= 2) {
+      const demoA = imgs.find((a) => a.name === 'cyber_rooftop_0001.png');
+      const demoB = imgs.find((a) => a.name === 'cyber_rooftop_variantB_golden.png');
+      if (demoA && demoB) {
+        setCompareAId(demoA.id);
+        setCompareBId(demoB.id);
+      } else if (imgs.length >= 2) {
         setCompareAId(imgs[0].id);
         setCompareBId(imgs[1].id);
       } else if (imgs.length === 1) {
@@ -119,7 +333,7 @@ export const App: React.FC = () => {
         setCompareBId((cur) => (options?.replaceExisting ? null : cur ? cur : imgs[0].id));
       }
     },
-    [],
+    [parsedCustomKeywords],
   );
 
   const handleBrowserFiles = useCallback(
@@ -146,9 +360,9 @@ export const App: React.FC = () => {
     try {
       const demoNames = [
         'cyber_rooftop_0001.png',
-        'cyber_rooftop_variantB_golden.png',
         'starlight_library_stealth.png',
         'production_pipeline_dirty.json',
+        'cyber_rooftop_variantB_golden.png',
       ];
       const loaded: Array<{ name: string; bytes: Uint8Array }> = [];
       for (const name of demoNames) {
@@ -162,8 +376,21 @@ export const App: React.FC = () => {
     }
   }, [ingestFileList]);
 
-  // 0-Second Aha: auto-load 4 real sample files on initial mount
+  const handleRescanCustomKeywords = async () => {
+    if (files.length === 0) return;
+    const raw = files.map((f) => ({ name: f.name, bytes: f.bytes }));
+    await ingestFileList(raw, {
+      replaceExisting: true,
+      markDemo: isDemoSession,
+      keywords: parsedCustomKeywords,
+    });
+  };
+
+  // 0-Second Aha: auto-load 4 real sample files once on initial mount
+  const didAutoLoad = useRef(false);
   useEffect(() => {
+    if (didAutoLoad.current) return;
+    didAutoLoad.current = true;
     handleLoadDemo();
   }, [handleLoadDemo]);
 
@@ -193,7 +420,7 @@ export const App: React.FC = () => {
 
   const handleSanitizeDownload = async () => {
     if (!activeFile) return;
-    const res = await sanitizeBrowserFile(activeFile);
+    const res = await sanitizeBrowserFile(activeFile, parsedCustomKeywords);
     setCleanResult(res);
     const copy = new Uint8Array(res.cleanBytes.byteLength);
     copy.set(res.cleanBytes);
@@ -205,9 +432,34 @@ export const App: React.FC = () => {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const handleBatchCleanAll = async () => {
+    if (files.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      let lastRes: WebSanitizeResult | null = null;
+      for (const f of files) {
+        const res = await sanitizeBrowserFile(f, parsedCustomKeywords);
+        if (f.id === activeFile?.id) lastRes = res;
+        const copy = new Uint8Array(res.cleanBytes.byteLength);
+        copy.set(res.cleanBytes);
+        const url = URL.createObjectURL(new Blob([copy], { type: res.mime }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = res.outName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1800);
+        await new Promise((r) => setTimeout(r, 160));
+      }
+      if (lastRes) setCleanResult(lastRes);
+      showToast(t('sandbox.batchCleanDone', { n: files.length }));
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   const handleSanitizeCopy = async () => {
     if (!activeFile) return;
-    const res = await sanitizeBrowserFile(activeFile);
+    const res = await sanitizeBrowserFile(activeFile, parsedCustomKeywords);
     setCleanResult(res);
     try {
       const ok = await copyCleanImageInBrowser(res.cleanBytes, res.mime);
@@ -292,6 +544,20 @@ export const App: React.FC = () => {
             <p className="mt-4 text-sm sm:text-base text-slate-400 leading-relaxed">
               {t('hero.subtitle')}
             </p>
+          </div>
+
+          {/* 3-Step Plain-Language How-It-Works Strip */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6">
+            {[
+              { title: t('steps.1title'), desc: t('steps.1desc'), accent: 'border-indigo-500/30 bg-indigo-950/20' },
+              { title: t('steps.2title'), desc: t('steps.2desc'), accent: 'border-rose-500/30 bg-rose-950/20' },
+              { title: t('steps.3title'), desc: t('steps.3desc'), accent: 'border-emerald-500/30 bg-emerald-950/20' },
+            ].map((st) => (
+              <div key={st.title} className={`rounded-xl border px-4 py-3 ${st.accent}`}>
+                <div className="text-xs font-bold text-white">{st.title}</div>
+                <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">{st.desc}</p>
+              </div>
+            ))}
           </div>
 
           {/* Interactive Browser Sandbox Card */}
@@ -380,74 +646,115 @@ export const App: React.FC = () => {
                 </div>
               )}
 
-              {/* Loaded Files Strip */}
+              {/* Loaded Files Strip + Free Batch Clean All + Free Custom Keyword Check */}
               {files.length > 0 && (
-                <div className="mt-4 pt-4 border-t border-white/[0.07] flex flex-wrap items-center gap-2">
-                  {files.map((f) => {
-                    const isAct = activeFile?.id === f.id;
-                    const alerts = f.metadata.privacyFindings.length;
-                    return (
-                      <div
-                        key={f.id}
-                        onClick={() => {
-                          setActiveId(f.id);
-                          setCleanResult(null);
-                        }}
-                        className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-2 cursor-pointer transition ${
-                          isAct
-                            ? 'bg-indigo-600/25 border-indigo-400 text-white'
-                            : 'bg-[#131a2a] border-white/[0.08] text-slate-300 hover:border-white/25'
-                        }`}
+                <div className="mt-4 pt-4 border-t border-white/[0.07] space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {files.map((f) => {
+                      const isAct = activeFile?.id === f.id;
+                      const alerts = f.metadata.privacyFindings.length;
+                      const demoMeta = isDemoSession ? getDemoInfo(f.name, lang) : null;
+                      return (
+                        <div
+                          key={f.id}
+                          onClick={() => {
+                            setActiveId(f.id);
+                            setCleanResult(null);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-2 cursor-pointer transition ${
+                            isAct
+                              ? 'bg-indigo-600/30 border-indigo-400 text-white shadow-md shadow-indigo-950/50'
+                              : 'bg-[#131a2a] border-white/[0.08] text-slate-300 hover:border-white/25'
+                          }`}
+                        >
+                          <span className="font-mono text-[10px] uppercase text-indigo-300">
+                            {f.format}
+                          </span>
+                          <span className="truncate max-w-[200px] font-semibold">
+                            {demoMeta ? demoMeta.shortLabel : f.name}
+                          </span>
+                          {f.metadata.hasStealthMetadata && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[9px] font-bold">
+                              STEALTH
+                            </span>
+                          )}
+                          {alerts > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 text-[9px] font-bold">
+                              {alerts}
+                            </span>
+                          )}
+                          {f.objectUrl && (f.format === 'png' || f.format === 'webp' || f.format === 'jpeg') && (
+                            <span className="flex gap-1 ml-1">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setCompareAId(f.id);
+                                  setSandboxTab('diff');
+                                }}
+                                className={`px-1 rounded text-[9px] font-bold cursor-pointer ${
+                                  compareAId === f.id
+                                    ? 'bg-indigo-500 text-white'
+                                    : 'bg-white/10 text-slate-300 hover:bg-indigo-500/50'
+                                }`}
+                              >
+                                A
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setCompareBId(f.id);
+                                  setSandboxTab('diff');
+                                }}
+                                className={`px-1 rounded text-[9px] font-bold cursor-pointer ${
+                                  compareBId === f.id
+                                    ? 'bg-cyan-500 text-slate-950'
+                                    : 'bg-white/10 text-slate-300 hover:bg-cyan-500/50'
+                                }`}
+                              >
+                                B
+                              </button>
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Free Custom Keyword Check + Free 1-Click Batch Clean All (up to 10 files) */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleRescanCustomKeywords();
+                      }}
+                      className="flex items-center gap-1.5 flex-1 max-w-md"
+                    >
+                      <input
+                        type="text"
+                        value={customKwInput}
+                        onChange={(e) => setCustomKwInput(e.target.value)}
+                        placeholder={t('sandbox.customKwPlaceholder')}
+                        className="flex-1 bg-[#090c12] border border-white/[0.1] focus:border-indigo-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-slate-200 cursor-pointer shrink-0"
                       >
-                        <span className="font-mono text-[10px] uppercase text-indigo-300">
-                          {f.format}
-                        </span>
-                        <span className="truncate max-w-[180px] font-medium">{f.name}</span>
-                        {f.metadata.hasStealthMetadata && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[9px] font-bold">
-                            STEALTH
-                          </span>
-                        )}
-                        {alerts > 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 text-[9px] font-bold">
-                            {alerts}
-                          </span>
-                        )}
-                        {f.objectUrl && (f.format === 'png' || f.format === 'webp' || f.format === 'jpeg') && (
-                          <span className="flex gap-1 ml-1">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setCompareAId(f.id);
-                                setSandboxTab('diff');
-                              }}
-                              className={`px-1 rounded text-[9px] font-bold cursor-pointer ${
-                                compareAId === f.id
-                                  ? 'bg-indigo-500 text-white'
-                                  : 'bg-white/10 text-slate-300 hover:bg-indigo-500/50'
-                              }`}
-                            >
-                              A
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setCompareBId(f.id);
-                                setSandboxTab('diff');
-                              }}
-                              className={`px-1 rounded text-[9px] font-bold cursor-pointer ${
-                                compareBId === f.id
-                                  ? 'bg-cyan-500 text-slate-950'
-                                  : 'bg-white/10 text-slate-300 hover:bg-cyan-500/50'
-                              }`}
-                            >
-                              B
-                            </button>
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
+                        {t('sandbox.customKwApply')}
+                      </button>
+                    </form>
+
+                    {files.length >= 2 && (
+                      <button
+                        onClick={handleBatchCleanAll}
+                        disabled={batchBusy}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-500/18 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        {batchBusy ? '...' : t('sandbox.batchCleanAll', { n: files.length })}
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -523,7 +830,26 @@ export const App: React.FC = () => {
                             {activeFile.format} · {fmtBytes(activeFile.sizeBytes)}
                           </span>
                         </div>
+                        {activeFile.metadata.privacyFindings.length > 0 && (
+                          <div className="absolute bottom-2.5 inset-x-2.5 px-2.5 py-1.5 rounded-lg bg-rose-950/90 border border-rose-400/55 text-[11px] text-rose-100 font-semibold flex items-center justify-center gap-1.5 backdrop-blur-sm">
+                            <ShieldAlert className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                            <span>
+                              {lang === 'ja'
+                                ? `画像裏側に ${activeFile.metadata.privacyFindings.length} 件の非表示リスクあり`
+                                : `${activeFile.metadata.privacyFindings.length} hidden leak(s) inside file metadata`}
+                            </span>
+                          </div>
+                        )}
                       </div>
+
+                      {isDemoSession && getDemoInfo(activeFile.name, lang) && (
+                        <div className="rounded-xl bg-indigo-950/35 border border-indigo-400/35 px-3.5 py-2.5 text-xs text-indigo-100 leading-relaxed">
+                          <span className="font-bold text-cyan-300 mr-1.5">
+                            {getDemoInfo(activeFile.name, lang)!.shortLabel}:
+                          </span>
+                          {getDemoInfo(activeFile.name, lang)!.explain}
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <button
@@ -627,17 +953,60 @@ export const App: React.FC = () => {
                           )}
                         </div>
                         {activeFile.metadata.privacyFindings.length > 0 && (
-                          <div className="space-y-1.5 mt-2">
-                            {activeFile.metadata.privacyFindings.map((pf, idx) => (
-                              <div
-                                key={idx}
-                                className="px-2.5 py-1.5 rounded bg-black/45 border border-rose-500/25 text-[11px] font-mono flex items-start gap-2"
-                              >
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
-                                <span className="text-rose-300 uppercase shrink-0">[{pf.type}]</span>
-                                <span className="text-slate-100 break-all">{pf.match}</span>
-                              </div>
-                            ))}
+                          <div className="space-y-2.5 mt-3">
+                            {activeFile.metadata.privacyFindings.map((pf, idx) => {
+                              const desc = describeFinding(pf, activeFile.format, lang);
+                              const rawSource =
+                                pf.field === 'workflow' || pf.field === 'workflow_json'
+                                  ? activeFile.metadata.rawWorkflowJson ?? activeFile.metadata.rawPromptJson
+                                  : pf.field === 'prompt'
+                                    ? activeFile.metadata.rawPromptJson ?? activeFile.metadata.rawWorkflowJson
+                                    : activeFile.metadata.rawParameters ??
+                                      activeFile.metadata.rawWorkflowJson ??
+                                      activeFile.metadata.rawPromptJson;
+                              const snippet =
+                                pf.type !== 'stealth_metadata'
+                                  ? extractFindingSnippet(rawSource, pf.match, 42)
+                                  : null;
+                              return (
+                                <div
+                                  key={idx}
+                                  className="rounded-lg bg-black/50 border border-rose-500/35 p-3 space-y-1.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-rose-200 flex items-center gap-1.5">
+                                      <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                                      {desc.title}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-mono">
+                                      {t('sandbox.whereHidden')}: {desc.location}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-300 leading-relaxed">{desc.why}</p>
+                                  {snippet ? (
+                                    <div className="rounded bg-[#090c12] border border-white/[0.08] px-2.5 py-1.5 text-[11px] font-mono break-all leading-relaxed">
+                                      <div className="text-[9px] font-sans text-slate-500 mb-0.5">
+                                        {t('sandbox.snippetLabel')}
+                                      </div>
+                                      <span className="text-slate-500">{snippet.before}</span>
+                                      <mark className="bg-rose-500/35 text-rose-100 font-bold px-1 py-0.5 rounded border border-rose-400/60">
+                                        {snippet.match}
+                                      </mark>
+                                      <span className="text-slate-500">{snippet.after}</span>
+                                    </div>
+                                  ) : (
+                                    <div className="rounded bg-[#090c12] border border-rose-500/25 px-2.5 py-1.5 text-[11px] font-mono text-rose-100 break-all">
+                                      {pf.match}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            {!cleanResult && (
+                              <p className="text-[11px] text-emerald-300/90 pt-1 font-medium">
+                                {t('sandbox.tryCleanHint')}
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1284,8 +1653,8 @@ export const App: React.FC = () => {
                 <ul className="mt-6 space-y-2.5 text-xs text-slate-300">
                   {[
                     lang === 'ja'
-                      ? 'Web版：回数無制限・1回3枚まで無料診断＆洗浄＋Ctrl+V貼付'
-                      : 'Web Sandbox: Unlimited repeats (3 files/drop) + Ctrl+V paste',
+                      ? 'Web版：1回10枚まで一括無料洗浄＋NGワード検査＋Ctrl+V貼付'
+                      : 'Web Sandbox: Up to 10 files batch clean + custom keyword check + Ctrl+V',
                     lang === 'ja'
                       ? 'Desktop版：ファイル数無制限（5万枚でも爆速・LSH重複検出）'
                       : 'Desktop App: Unlimited library size (50,000+ ready w/ 7-slice LSH)',

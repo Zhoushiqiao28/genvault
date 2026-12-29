@@ -26,8 +26,8 @@ export const GENVAULT_CONFIG = {
   polarBenefitId: '04c66d8e-5789-48ba-b138-7f532eeb9686',
   polarCheckoutUrl: 'https://buy.polar.sh/polar_cl_DnVMAWz8ROfLPAbjn1X9dbu3NHB9JJoQ8PLLt3KbyOs',
 
-  /** Web Sandbox repeat-friendly per-batch limit (unlimited sessions, 3 files per drop) */
-  webMaxFilesPerBatch: 3,
+  /** Web Sandbox generous per-batch limit (unlimited sessions, up to 10 files per drop) */
+  webMaxFilesPerBatch: 10,
 
   /** Optional Google AdSense settings for genvault.itatail.com (hidden cleanly when empty) */
   adsenseClientId: '', // e.g. 'ca-pub-xxxxxxxxxxxxxxxx'

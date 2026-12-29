@@ -314,14 +314,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {m.privacyFindings.slice(0, 6).map((f, idx) => (
                 <li
                   key={idx}
-                  className="text-[11px] bg-black/35 rounded px-2 py-1 border border-rose-500/20 flex items-start gap-1.5"
+                  className="text-[11px] bg-black/40 rounded px-2.5 py-1.5 border border-rose-500/25 flex items-start gap-1.5"
                 >
                   <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <span className="text-[10px] uppercase font-mono text-rose-300 mr-1.5">
-                      [{f.type}]
-                    </span>
-                    <span className="text-slate-200 break-all font-mono">{f.match}</span>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[10px] font-bold text-rose-300">
+                      {t(`privacy.type.${f.type}`)}
+                      <span className="ml-1.5 font-mono font-normal text-slate-400">
+                        ({f.field})
+                      </span>
+                    </div>
+                    <div className="text-slate-100 break-all font-mono text-[10px]">{f.match}</div>
                   </div>
                 </li>
               ))}

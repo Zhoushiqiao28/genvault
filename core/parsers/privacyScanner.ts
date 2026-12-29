@@ -117,6 +117,34 @@ export function redactStringValue(
   return { redacted: out, findings };
 }
 
+export interface FindingSnippet {
+  before: string;
+  match: string;
+  after: string;
+}
+
+/**
+ * Extracts a short surrounding context snippet from raw metadata text so users can see
+ * *where* inside the embedded chunk/JSON a leaked path or API key actually lives.
+ */
+export function extractFindingSnippet(
+  rawText: string | undefined,
+  needle: string,
+  radius = 48,
+): FindingSnippet | null {
+  if (!rawText || !needle) return null;
+  const normalized = normalizePathText(rawText);
+  const idx = normalized.toLowerCase().indexOf(needle.toLowerCase());
+  if (idx < 0) return null;
+
+  const start = Math.max(0, idx - radius);
+  const end = Math.min(normalized.length, idx + needle.length + radius);
+  const before = (start > 0 ? '…' : '') + normalized.slice(start, idx).replace(/\s+/g, ' ');
+  const match = normalized.slice(idx, idx + needle.length);
+  const after = normalized.slice(idx + needle.length, end).replace(/\s+/g, ' ') + (end < normalized.length ? '…' : '');
+  return { before, match, after };
+}
+
 export function sanitizeJsonObject(
   input: unknown,
   customKeywords: string[] = [],
