@@ -54,8 +54,8 @@ export const AdSlot: React.FC<AdSlotProps> = ({ slotId, label = 'Sponsored' }) =
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4">
-      <div className="rounded-xl border border-white/[0.06] bg-[#0c101a]/70 p-3 text-center">
-        <div className="text-[10px] font-mono uppercase tracking-widest text-slate-500 mb-2">
+      <div className="rounded-xl border border-white/[0.07] bg-[#0e0e11] p-3 text-center">
+        <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500 mb-2">
           {label}
         </div>
         <ins
