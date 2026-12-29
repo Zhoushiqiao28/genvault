@@ -57,7 +57,7 @@ export function verifyLicenseKey(
       plan: 'pro',
       provider: 'offline_ed25519',
       licenseId: payload.id,
-      licensee: payload.licensee || 'GenVault Pro User',
+      licensee: payload.licensee || 'Izopix Pro User',
       issuedAt: payload.issuedAt,
       maxFreeFiles: FREE_MAX_FILES,
     };

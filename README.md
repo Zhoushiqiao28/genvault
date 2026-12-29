@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="web/public/assets/og-card.png" alt="GenVault — Local AI Asset Vault & Lossless Privacy Sanitizer" width="840" />
+  <img src="web/public/assets/og-card.png" alt="Izopix — Local AI Asset Vault & Lossless Privacy Sanitizer" width="840" />
 </p>
 
-<h1 align="center">GenVault</h1>
+<h1 align="center">Izopix</h1>
 
 <p align="center">
   <strong>Local-First AI Asset Vault, A/B Node Diff &amp; Lossless Privacy Sanitizer</strong><br />
@@ -10,25 +10,25 @@
 </p>
 
 <p align="center">
-  <a href="https://genvault.itatail.com/">🌐 Live Free Web Checker (JA)</a>
+  <a href="https://izopix.itatail.com/">🌐 Live Free Web Checker (JA)</a>
   &nbsp;·&nbsp;
-  <a href="https://genvault.itatail.com/?lang=en">🌐 Live Free Web Checker (EN)</a>
+  <a href="https://izopix.itatail.com/?lang=en">🌐 Live Free Web Checker (EN)</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Zhoushiqiao28/genvault/releases/latest">⬇️ Download Windows Free (.exe)</a>
+  <a href="https://github.com/Zhoushiqiao28/izopix-releases/releases/latest">⬇️ Download Windows Free (.exe)</a>
 </p>
 
 ---
 
-## Why GenVault? / GenVaultとは？
+## Why Izopix? / Izopixとは？
 
 AI-generated PNGs, WebPs, MP4s, and ComfyUI workflow JSONs often embed sensitive local data silently inside the file:
 - Windows / macOS local username folder paths (`C:\Users\...\`)
 - **NovelAI Stealth PNG** hidden pixel LSB payloads missed by standard EXIF strippers
 - External API keys, LAN IP addresses, EXIF GPS coordinates, and device models
 
-GenVault runs **100% locally (0 bytes uploaded)** so you can inspect leaks, compare A/B node/prompt diffs, deduplicate 50,000+ outputs in-place without SSD duplication, and export verified clean files losslessly.
+Izopix runs **100% locally (0 bytes uploaded)** so you can inspect leaks, compare A/B node/prompt diffs, deduplicate 50,000+ outputs in-place without SSD duplication, and export verified clean files losslessly.
 
-> **日本語概要：** ComfyUI / Stable Diffusion / FLUX / NovelAI / Wan2.1 向けの完全ローカル管理＆無劣化プライバシー洗浄ツールです。ブラウザ無料版（送信0バイト・1回10枚まで1クリックZIP一括洗浄）と、5万枚超の本番フォルダを枚数無制限で無料管理できる Windows デスクトップ版を提供しています。
+> **日本語概要：** ComfyUI / Stable Diffusion / FLUX / NovelAI / Wan2.1 向けの完全ローカル管理＆無劣化プライバシー洗浄ツールです。ブラウザ無料版（送信0バイト・1回10枚まで1クリックZIP一括洗浄＆安全レシピカード生成）と、5万枚超の本番フォルダを枚数無制限で無料管理できる Windows デスクトップ版を提供しています。
 
 ---
 
@@ -46,7 +46,7 @@ GenVault runs **100% locally (0 bytes uploaded)** so you can inspect leaks, comp
 
 ## Free Edition vs Pro Lifetime (\$9 One-Time)
 
-| Feature | Web Free (`genvault.itatail.com`) | Desktop Free (Windows) | Desktop Pro (**\$9 One-Time**) |
+| Feature | Web Free (`izopix.itatail.com`) | Desktop Free (Windows) | Desktop Pro (**\$9 One-Time**) |
 | :--- | :---: | :---: | :---: |
 | **Zero Server Uploads (100% Local)** | ✅ | ✅ | ✅ |
 | **In-Place Library Size** | Up to 10 files / drop (unlimited repeats) | **Unlimited (50,000+ ready)** | **Unlimited (50,000+ ready)** |
@@ -64,5 +64,5 @@ GenVault runs **100% locally (0 bytes uploaded)** so you can inspect leaks, comp
 
 ## Windows Installation / インストール
 
-1. Download **`GenVault-1.5.0-win-x64-portable.exe`** from [Releases](https://github.com/Zhoushiqiao28/genvault/releases/latest) (no installer required).
-2. Because this portable `.exe` is currently unsigned (solo developer), Windows SmartScreen may appear on first launch — click **"More info" → "Run anyway"** (`詳細情報` → `実行`). GenVault runs 100% locally offline with zero telemetry or image uploads.
+1. Download **`Izopix-1.5.0-win-x64-portable.exe`** from [Releases](https://github.com/Zhoushiqiao28/izopix-releases/releases/latest) (no installer required).
+2. Because this portable `.exe` is currently unsigned (solo developer), Windows SmartScreen may appear on first launch — click **"More info" → "Run anyway"** (`詳細情報` → `実行`). Izopix runs 100% locally offline with zero telemetry or image uploads.

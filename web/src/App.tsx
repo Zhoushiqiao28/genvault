@@ -208,12 +208,12 @@ function getDemoInfo(name: string, lang: WebLang): { shortLabel: string; explain
       ? {
           shortLabel: '② ステルスPNG (隠しデータ)',
           explain:
-            'NovelAI等の「ステルスPNG」サンプルです。通常のテキスト欄が空でも、ピクセルの不可視ビットにプロンプトが隠れており、GenVaultが自動検出＆無劣化スクラブします。',
+            'NovelAI等の「ステルスPNG」サンプルです。通常のテキスト欄が空でも、ピクセルの不可視ビットにプロンプトが隠れており、Izopixが自動検出＆無劣化スクラブします。',
         }
       : {
           shortLabel: '#2 Stealth PNG',
           explain:
-            'A NovelAI-style Stealth PNG sample. Even without standard text chunks, hidden metadata lives inside pixel LSB bits — GenVault detects and scrubs it automatically.',
+            'A NovelAI-style Stealth PNG sample. Even without standard text chunks, hidden metadata lives inside pixel LSB bits — Izopix detects and scrubs it automatically.',
         };
   }
   if (name === 'production_pipeline_dirty.json') {
@@ -226,7 +226,7 @@ function getDemoInfo(name: string, lang: WebLang): { shortLabel: string; explain
       : {
           shortLabel: '#3 API Key JSON',
           explain:
-            'A ComfyUI workflow JSON leaking a local username path, an API key (sk-proj-...), and a LAN IP (192.168.1.42). GenVault redacts only the secrets while keeping valid JSON.',
+            'A ComfyUI workflow JSON leaking a local username path, an API key (sk-proj-...), and a LAN IP (192.168.1.42). Izopix redacts only the secrets while keeping valid JSON.',
         };
   }
   if (name === 'cyber_rooftop_variantB_golden.png') {
@@ -476,7 +476,7 @@ export const App: React.FC = () => {
         const url = URL.createObjectURL(new Blob([zipCopy], { type: 'application/zip' }));
         const a = document.createElement('a');
         a.href = url;
-        a.download = `genvault_clean_${sanitizedList.length}files_${ymd}.zip`;
+        a.download = `izopix_clean_${sanitizedList.length}files_${ymd}.zip`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 2500);
         const cleanCount = sanitizedList.filter((r) => r.verifiedClean).length;
@@ -552,7 +552,7 @@ export const App: React.FC = () => {
     const url = URL.createObjectURL(recipeBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${stem}_genvault_recipe.png`;
+    a.download = `${stem}_izopix_recipe.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1800);
   };
@@ -592,8 +592,8 @@ export const App: React.FC = () => {
       <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#0a0d13]/92 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <a href="#" className="flex items-center gap-2.5">
-            <img src="/assets/icon.png" alt="GenVault" className="w-8 h-8 rounded-lg shadow-sm" />
-            <span className="font-extrabold tracking-tight text-base text-white">GenVault</span>
+            <img src="/assets/icon.png" alt="Izopix" className="w-8 h-8 rounded-lg shadow-sm" />
+            <span className="font-extrabold tracking-tight text-base text-white">Izopix</span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 border border-white/[0.1]">
               v1.5
             </span>
@@ -1678,34 +1678,34 @@ export const App: React.FC = () => {
                   {
                     tag: 'ComfyUI / A1111 / FLUX',
                     title: 'PNG・JSON に自動で残る「本名パス」と「APIキー」',
-                    body: 'ComfyUI や Stable Diffusion WebUI で出力された PNG には、prompt / workflow チャンクとして全ノード設定が埋め込まれます。LoadImage ノードの絶対パス（C:\\Users\\本名\\Desktop\\...）や外部APIノードのトークン、ローカルIPアドレス、未公開クライアント案件のLoRA名がそのまま残り、SNSやBOOTHへアップロードすると第三者から数秒で読み取られてしまいます。GenVault はテキストチャンクを丸ごと再圧縮ゼロで除去し、JSON共有時はパスや機密文字列だけを自動匿名化します。',
+                    body: 'ComfyUI や Stable Diffusion WebUI で出力された PNG には、prompt / workflow チャンクとして全ノード設定が埋め込まれます。LoadImage ノードの絶対パス（C:\\Users\\本名\\Desktop\\...）や外部APIノードのトークン、ローカルIPアドレス、未公開クライアント案件のLoRA名がそのまま残り、SNSやBOOTHへアップロードすると第三者から数秒で読み取られてしまいます。Izopix はテキストチャンクを丸ごと再圧縮ゼロで除去し、JSON共有時はパスや機密文字列だけを自動匿名化します。',
                   },
                   {
                     tag: 'NovelAI Stealth PNG',
                     title: '普通のEXIF削除では消えない「ステルスPNG（LSB）」とは',
-                    body: 'NovelAI や一部拡張機能が出力する PNG 画像には、通常の tEXt チャンクだけでなく、ピクセルのアルファ値やRGB値の最下位ビット（LSB）に圧縮データを隠す「ステルスPNG」が埋め込まれることがあります。標準的なメタデータ削除ツールではピクセル本体を触らないためステルス情報が丸残りします。GenVault はブラウザ版・Desktop版ともに列優先ビット展開でステルスPNGを自動検出し、視覚的な劣化を起こさずに最下位ビットを完全スクラブした上で再解析（VERIFIED CLEAN）まで自動確認します。',
+                    body: 'NovelAI や一部拡張機能が出力する PNG 画像には、通常の tEXt チャンクだけでなく、ピクセルのアルファ値やRGB値の最下位ビット（LSB）に圧縮データを隠す「ステルスPNG」が埋め込まれることがあります。標準的なメタデータ削除ツールではピクセル本体を触らないためステルス情報が丸残りします。Izopix はブラウザ版・Desktop版ともに列優先ビット展開でステルスPNGを自動検出し、視覚的な劣化を起こさずに最下位ビットを完全スクラブした上で再解析（VERIFIED CLEAN）まで自動確認します。',
                   },
                   {
                     tag: 'Wan2.1 / VHS MP4 & 大量整理',
                     title: 'AI動画の無劣化洗浄と「数万枚フォルダ」の正しい管理術',
-                    body: 'VideoHelperSuite（VHS）や Wan2.1 で出力した MP4 動画にも、ISO BMFF の udta / meta ボックス内に ComfyUI ワークフローが記録されています。通常の再エンコードを行うと画質劣化や処理時間が発生しますが、GenVault はチャンク長を保ったままゼロ埋め free ボックスへ書き換えるため、1秒未満かつ完全無劣化で洗浄できます。さらに Desktop 版ではファイルを別フォルダへ複製しないインプレース管理のため、5万枚・10万枚のフォルダでもSSD容量を圧迫せず、重複・Seed連写の整理まで完結します。',
+                    body: 'VideoHelperSuite（VHS）や Wan2.1 で出力した MP4 動画にも、ISO BMFF の udta / meta ボックス内に ComfyUI ワークフローが記録されています。通常の再エンコードを行うと画質劣化や処理時間が発生しますが、Izopix はチャンク長を保ったままゼロ埋め free ボックスへ書き換えるため、1秒未満かつ完全無劣化で洗浄できます。さらに Desktop 版ではファイルを別フォルダへ複製しないインプレース管理のため、5万枚・10万枚のフォルダでもSSD容量を圧迫せず、重複・Seed連写の整理まで完結します。',
                   },
                 ]
               : [
                   {
                     tag: 'ComfyUI / A1111 / FLUX',
                     title: 'Why AI PNGs & Workflows Leak Local Paths and API Keys',
-                    body: 'ComfyUI and Stable Diffusion WebUI embed entire node graphs inside PNG tEXt/iTXt chunks or exported workflow JSON files. Absolute paths like C:\\Users\\RealName\\..., external API tokens, LAN IP addresses, and private LoRA filenames frequently remain attached. GenVault drops metadata chunks bit-exactly without re-encoding pixels, and redacts sensitive paths and keys when sharing ComfyUI JSON graphs.',
+                    body: 'ComfyUI and Stable Diffusion WebUI embed entire node graphs inside PNG tEXt/iTXt chunks or exported workflow JSON files. Absolute paths like C:\\Users\\RealName\\..., external API tokens, LAN IP addresses, and private LoRA filenames frequently remain attached. Izopix drops metadata chunks bit-exactly without re-encoding pixels, and redacts sensitive paths and keys when sharing ComfyUI JSON graphs.',
                   },
                   {
                     tag: 'NovelAI Stealth PNG',
                     title: 'Why Standard EXIF Cleaners Miss Stealth PNG (Pixel LSB)',
-                    body: 'NovelAI and Stealth PNG extensions hide gzip-compressed generation metadata inside the least significant bits (LSBs) of pixel alpha or RGB channels. Conventional metadata strippers only remove header chunks, leaving pixel-embedded prompts intact. Both GenVault Web and Desktop decode column-major LSB bitstreams directly, scrub hidden bits without visible quality loss, and re-parse the output to confirm VERIFIED CLEAN.',
+                    body: 'NovelAI and Stealth PNG extensions hide gzip-compressed generation metadata inside the least significant bits (LSBs) of pixel alpha or RGB channels. Conventional metadata strippers only remove header chunks, leaving pixel-embedded prompts intact. Both Izopix Web and Desktop decode column-major LSB bitstreams directly, scrub hidden bits without visible quality loss, and re-parse the output to confirm VERIFIED CLEAN.',
                   },
                   {
                     tag: 'Wan2.1 / VHS MP4 & Scale',
                     title: 'Lossless AI Video Sanitization & Managing 50,000+ Outputs',
-                    body: 'VideoHelperSuite (VHS) and Wan2.1 MP4 outputs store full ComfyUI JSON inside ISO BMFF udta/meta containers. Instead of slow, lossy FFmpeg re-encoding, GenVault overwrites metadata boxes in-place with equal-length zeroed free boxes, preserving stco/co64 offsets losslessly. For massive local folders, GenVault Desktop indexes in-place with zero SSD duplication and flags exact duplicates and seed bursts automatically.',
+                    body: 'VideoHelperSuite (VHS) and Wan2.1 MP4 outputs store full ComfyUI JSON inside ISO BMFF udta/meta containers. Instead of slow, lossy FFmpeg re-encoding, Izopix overwrites metadata boxes in-place with equal-length zeroed free boxes, preserving stco/co64 offsets losslessly. For massive local folders, Izopix Desktop indexes in-place with zero SSD duplication and flags exact duplicates and seed bursts automatically.',
                   },
                 ]
             ).map((article) => (
@@ -1888,7 +1888,7 @@ export const App: React.FC = () => {
       <footer className="mt-auto border-t border-white/[0.07] py-8 px-4 sm:px-6 text-xs text-slate-500">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="font-bold text-slate-300">GenVault</span>
+            <span className="font-bold text-slate-300">Izopix</span>
             <span>·</span>
             <a
               href={GENVAULT_CONFIG.blogUrl}
@@ -2065,8 +2065,8 @@ export const App: React.FC = () => {
               <div className="text-xs text-slate-300 space-y-3 leading-relaxed">
                 <p>
                   {lang === 'ja'
-                    ? '1. ローカル完結処理：GenVault Web（genvault.itatail.com）および GenVault Desktop に読み込んだ画像・動画・JSONファイルやプロンプトは、すべてお使いの端末（ブラウザメモリまたはローカルPC）内のみで処理され、外部サーバーへ一切送信・保存されません。'
-                    : '1. 100% Local Processing: Images, videos, JSON workflows, and prompts inspected or sanitized in GenVault Web and GenVault Desktop are processed strictly on your device and are never uploaded to any server.'}
+                    ? '1. ローカル完結処理：Izopix Web（izopix.itatail.com）および Izopix Desktop に読み込んだ画像・動画・JSONファイルやプロンプトは、すべてお使いの端末（ブラウザメモリまたはローカルPC）内のみで処理され、外部サーバーへ一切送信・保存されません。'
+                    : '1. 100% Local Processing: Images, videos, JSON workflows, and prompts inspected or sanitized in Izopix Web and Izopix Desktop are processed strictly on your device and are never uploaded to any server.'}
                 </p>
                 <p>
                   {lang === 'ja'
@@ -2083,13 +2083,13 @@ export const App: React.FC = () => {
               <div className="text-xs text-slate-300 space-y-3 leading-relaxed">
                 <p>
                   {lang === 'ja'
-                    ? '1. 免責事項：GenVault はメタデータ洗浄後の再解析チェック（VERIFIED CLEAN）および原本を改変しない別ファイル出力を採用していますが、公開前の最終確認はユーザーご自身の責任にて行ってください。本ツールの利用により生じた損害について開発者は一切の責任を負いません。'
-                    : '1. Disclaimer: While GenVault performs post-export verification and never overwrites original files, you are responsible for verifying files before public distribution. The software is provided "as is" without warranty.'}
+                    ? '1. 免責事項：Izopix はメタデータ洗浄後の再解析チェック（VERIFIED CLEAN）および原本を改変しない別ファイル出力を採用していますが、公開前の最終確認はユーザーご自身の責任にて行ってください。本ツールの利用により生じた損害について開発者は一切の責任を負いません。'
+                    : '1. Disclaimer: While Izopix performs post-export verification and never overwrites original files, you are responsible for verifying files before public distribution. The software is provided "as is" without warranty.'}
                 </p>
                 <p>
                   {lang === 'ja'
-                    ? '2. ライセンス条件：GenVault Pro ライセンス（買い切り）は、購入者本人が使用する最大2台のPCで利用できます。ライセンスキーの第三者への共有・再配布・転売は禁止されており、違反が確認された場合はキーを無効化する場合があります。'
-                    : '2. License Terms: Each GenVault Pro lifetime key covers up to 2 PCs owned by the purchaser. Public sharing or resale of license keys is prohibited and may result in key revocation.'}
+                    ? '2. ライセンス条件：Izopix Pro ライセンス（買い切り）は、購入者本人が使用する最大2台のPCで利用できます。ライセンスキーの第三者への共有・再配布・転売は禁止されており、違反が確認された場合はキーを無効化する場合があります。'
+                    : '2. License Terms: Each Izopix Pro lifetime key covers up to 2 PCs owned by the purchaser. Public sharing or resale of license keys is prohibited and may result in key revocation.'}
                 </p>
               </div>
             )}

@@ -2,7 +2,7 @@ export type WebLang = 'ja' | 'en';
 
 export const WEB_DICT: Record<WebLang, Record<string, string>> = {
   ja: {
-    'page.title': 'GenVault — ローカル生成AI メタデータ・ステルスPNG診断 / A/Bノード差分 / 無劣化洗浄',
+    'page.title': 'Izopix — ローカル生成AI メタデータ・ステルスPNG診断 / A/Bノード差分 / 無劣化洗浄',
     'nav.sandbox': 'Web無料診断',
     'nav.diff': 'A/Bノード差分',
     'nav.desktop': 'Desktop版',
@@ -29,7 +29,7 @@ export const WEB_DICT: Record<WebLang, Record<string, string>> = {
       'いまはデモ用サンプル4件を表示中です。下の①〜④タブを押して「何がどう漏れているか」を確認したり、あなたの画像をドロップ（または Ctrl+V）して即診断できます。',
     'sandbox.overflowTitle': 'Web版は1回 {max} 枚まで（何度でも無料）。先頭 {max} 枚を解析しました。',
     'sandbox.overflowDesc':
-      '残りの {extra} 枚を含めて数万枚のフォルダを丸ごと爆速整理・重複検出・一括洗浄するなら、GenVault Desktop（閲覧・検索・A/B差分は枚数無制限で無料）をご利用ください。',
+      '残りの {extra} 枚を含めて数万枚のフォルダを丸ごと爆速整理・重複検出・一括洗浄するなら、Izopix Desktop（閲覧・検索・A/B差分は枚数無制限で無料）をご利用ください。',
     'sandbox.batchCleanAll': '読み込み中の {n} 件をZIPで一括洗浄DL（無料）',
     'sandbox.batchCleanDone': '{clean}/{n} 件を検証済CLEANでZIPダウンロードしました！',
     'sandbox.batchZipFallback': '合計サイズが250MBを超えるため、メモリ保護のため個別ダウンロードに切り替えました（{n}件完了）',
@@ -69,10 +69,10 @@ export const WEB_DICT: Record<WebLang, Record<string, string>> = {
     'sandbox.modeSide': '左右並列',
     'sandbox.modeSwipe': 'スワイプ比較',
     'desktop.eyebrow': 'UNLIMITED FREE DESKTOP VAULT · 50,000+ READY',
-    'desktop.title': '数万枚のローカル生成物は、GenVault Desktop で枚数無制限に管理。',
+    'desktop.title': '数万枚のローカル生成物は、Izopix Desktop で枚数無制限に管理。',
     'desktop.subtitle':
       '課金前にあなたの本番フォルダ（5万枚・10万枚でもOK）でLSH高速重複検出・A/Bノード差分・カスタムタグ・爆速検索をそのまま体験できます。一括自動化や自動洗浄フォルダ監視で時間を買いたい時だけ $9 買い切りで解放。',
-    'desktop.downloadFree': 'GenVault Desktop 無料版をダウンロード (Windows)',
+    'desktop.downloadFree': 'Izopix Desktop 無料版をダウンロード (Windows)',
     'desktop.downloadStore': 'Microsoft Store で入手（公式署名・警告なし）',
     'desktop.smartScreenNote':
       '※ 個人開発のポータブル .exe（未署名）のため初回起動時に Windows SmartScreen 警告が出る場合があります。「詳細情報」→「実行」で起動できます（100%オフライン動作・通信ゼロ）。',
@@ -97,7 +97,7 @@ export const WEB_DICT: Record<WebLang, Record<string, string>> = {
     'footer.terms': '利用規約',
   },
   en: {
-    'page.title': 'GenVault — Free AI Image Privacy & Stealth PNG Checker, A/B Node Diff & Vault',
+    'page.title': 'Izopix — Free AI Image Privacy & Stealth PNG Checker, A/B Node Diff & Vault',
     'nav.sandbox': 'Live Checker',
     'nav.diff': 'A/B Node Diff',
     'nav.desktop': 'Desktop App',
@@ -124,7 +124,7 @@ export const WEB_DICT: Record<WebLang, Record<string, string>> = {
       'Showing 4 interactive leak samples below — click tabs #1–#4 to see how hidden leaks look, or drop/paste (Ctrl+V) your own file anytime.',
     'sandbox.overflowTitle': 'Web Sandbox processes up to {max} files per drop (unlimited repeats). Loaded the first {max}.',
     'sandbox.overflowDesc':
-      'Want to manage the other {extra} file(s) and 50,000+ local outputs with 1-click cleanup? Download GenVault Desktop — unlimited browsing & A/B diff are free forever.',
+      'Want to manage the other {extra} file(s) and 50,000+ local outputs with 1-click cleanup? Download Izopix Desktop — unlimited browsing & A/B diff are free forever.',
     'sandbox.batchCleanAll': 'Clean & Download All {n} as ZIP (Free)',
     'sandbox.batchCleanDone': 'Downloaded clean ZIP ({clean}/{n} verified clean)!',
     'sandbox.batchZipFallback': 'Total payload exceeds 250 MB — fell back to individual downloads to protect browser memory ({n} cleaned).',
@@ -164,14 +164,14 @@ export const WEB_DICT: Record<WebLang, Record<string, string>> = {
     'sandbox.modeSide': 'Side-by-Side',
     'sandbox.modeSwipe': 'Swipe Curtain',
     'desktop.eyebrow': 'UNLIMITED FREE DESKTOP VAULT · 50,000+ READY',
-    'desktop.title': 'Test on 50,000+ local AI outputs free with GenVault Desktop.',
+    'desktop.title': 'Test on 50,000+ local AI outputs free with Izopix Desktop.',
     'desktop.subtitle':
       'Zero file-count cap in Free Edition: blazing-fast 7-slice LSH duplicate detection, A/B ComfyUI node diff, custom tags, and single-file cleaning on your real folders forever. Upgrade for $9 one-time only when you want bulk automation & Watch & Auto-Clean.',
-    'desktop.downloadFree': 'Download GenVault Desktop Free (Windows 64-bit)',
+    'desktop.downloadFree': 'Download Izopix Desktop Free (Windows 64-bit)',
     'desktop.downloadStore': 'Get on Microsoft Store (Signed · No SmartScreen)',
     'desktop.smartScreenNote':
       'Note: Portable .exe is currently unsigned (solo dev), so Windows SmartScreen may prompt on first run ("More info" → "Run anyway"). Runs 100% locally offline.',
-    'desktop.compareTitle': 'Web Sandbox vs GenVault Desktop',
+    'desktop.compareTitle': 'Web Sandbox vs Izopix Desktop',
     'guide.eyebrow': 'PRIVACY & METADATA GUIDE',
     'guide.title': 'How Local AI Images & Videos Leak Metadata (and How to Clean Them Losslessly)',
     'guide.subtitle':

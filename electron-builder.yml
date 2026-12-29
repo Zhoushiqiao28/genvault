@@ -1,6 +1,6 @@
-appId: com.genvault.desktop
-productName: GenVault
-copyright: Copyright © 2026 GenVault Studio
+appId: com.izopix.desktop
+productName: Izopix
+copyright: Copyright © 2026 Itatail
 directories:
   output: release
   buildResources: build-resources
@@ -28,13 +28,13 @@ win:
         - x64
   icon: build-resources/icon.png
 portable:
-  artifactName: "GenVault-${version}-win-x64-portable.${ext}"
+  artifactName: "Izopix-${version}-win-x64-portable.${ext}"
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
-  artifactName: "GenVault-Setup-${version}-win-x64.${ext}"
+  artifactName: "Izopix-Setup-${version}-win-x64.${ext}"
 appx:
-  identityName: GenVaultStudio.GenVault
-  publisherDisplayName: GenVault Studio
-  applicationId: GenVault
+  identityName: Itatail.Izopix
+  publisherDisplayName: Itatail
+  applicationId: Izopix
   backgroundColor: "#0c0f16"

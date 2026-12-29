@@ -610,10 +610,10 @@ export const App: React.FC = () => {
           <div className="flex items-center gap-2">
             <img
               src="./icon.png"
-              alt="GenVault"
+              alt="Izopix"
               className="w-7 h-7 rounded-lg shadow-md shadow-black/40"
             />
-            <span className="font-bold tracking-tight text-sm text-white">GenVault</span>
+            <span className="font-bold tracking-tight text-sm text-white">Izopix</span>
             <span
               className={`px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider ${
                 license.isPro
@@ -1160,7 +1160,7 @@ export const App: React.FC = () => {
               : `Watching (In-Place): ${folderPath}`
             : t('app.tagline')}
         </span>
-        <span>GenVault v{version} · 100% Local & Offline</span>
+        <span>Izopix v{version} · 100% Local & Offline</span>
       </footer>
 
       <QuickLightbox

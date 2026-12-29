@@ -1,9 +1,9 @@
 {
-  "name": "genvault",
-  "productName": "GenVault",
+  "name": "izopix",
+  "productName": "Izopix",
   "version": "1.5.0",
-  "description": "Local AI Asset Vault — Blazing-fast in-place manager, A/B parameter diff, burst triage, and lossless metadata sanitizer for ComfyUI, Stable Diffusion, FLUX, NovelAI, and AI video.",
-  "author": "GenVault Studio",
+  "description": "Izopix — Local-first AI asset manager, A/B parameter diff, burst triage, and lossless privacy sanitizer for ComfyUI, Stable Diffusion, FLUX, NovelAI, and AI video.",
+  "author": "Itatail",
   "license": "Proprietary",
   "main": "dist-electron/main.cjs",
   "scripts": {

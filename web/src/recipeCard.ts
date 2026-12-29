@@ -123,28 +123,35 @@ function drawSlateVaultMark(ctx: CanvasRenderingContext2D, x: number, y: number,
   ctx.stroke();
 
   // Inner chamber
-  drawRoundedRect(ctx, 82, 82, 348, 348, 88);
+  drawRoundedRect(ctx, 74, 74, 364, 364, 88);
   ctx.fillStyle = '#090c12';
   ctx.fill();
   ctx.strokeStyle = 'rgba(51,65,85,0.8)';
   ctx.lineWidth = 8;
   ctx.stroke();
 
-  // Bold geometric "G" arc
+  // Emerald dot of "i"
   ctx.beginPath();
-  ctx.arc(256, 256, 120, -Math.PI * 0.18, Math.PI * 0, true);
-  ctx.lineTo(314, 256);
+  ctx.arc(154, 166, 25, 0, Math.PI * 2);
+  ctx.fillStyle = '#10b981';
+  ctx.fill();
+
+  // Crisp "i" stem
+  drawRoundedRect(ctx, 132, 218, 44, 152, 22);
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fill();
+
+  // Bold geometric "z"
+  ctx.beginPath();
+  ctx.moveTo(232, 204);
+  ctx.lineTo(364, 204);
+  ctx.lineTo(232, 348);
+  ctx.lineTo(364, 348);
   ctx.strokeStyle = '#f1f5f9';
-  ctx.lineWidth = 46;
+  ctx.lineWidth = 44;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.stroke();
-
-  // Emerald core
-  ctx.beginPath();
-  ctx.arc(256, 256, 28, 0, Math.PI * 2);
-  ctx.fillStyle = '#10b981';
-  ctx.fill();
 
   ctx.restore();
 }
@@ -435,13 +442,13 @@ export async function renderRecipeCardPng(opts: RecipeCardOptions): Promise<Blob
   drawSlateVaultMark(ctx, rx, fy - 2, 28);
   ctx.font = '700 14px "Segoe UI", sans-serif';
   ctx.fillStyle = '#f8fafc';
-  ctx.fillText('GenVault', rx + 36, fy + 17);
+  ctx.fillText('Izopix', rx + 36, fy + 17);
 
   ctx.font = '500 12px "Segoe UI", sans-serif';
   ctx.fillStyle = '#94a3b8';
-  ctx.fillText('Metadata Cleaned · 100% Local', rx + 108, fy + 17);
+  ctx.fillText('Metadata Cleaned · 100% Local', rx + 92, fy + 17);
 
-  const site = 'genvault.itatail.com';
+  const site = 'izopix.itatail.com';
   ctx.font = '600 13px Consolas, monospace';
   ctx.fillStyle = '#34d399';
   const siteW = ctx.measureText(site).width;

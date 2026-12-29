@@ -268,7 +268,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     backgroundColor: '#0b0e14',
-    title: 'GenVault — Local AI Asset Vault',
+    title: 'Izopix — Local AI Asset Vault',
     icon: iconPath,
     autoHideMenuBar: true,
     webPreferences: {
@@ -654,7 +654,7 @@ function registerIpc() {
       throw new Error('PRO_REQUIRED_EXPORT_CATALOG');
     }
     if (!mainWindow) return { ok: false, canceled: true };
-    const defaultName = format === 'csv' ? 'genvault-catalog.csv' : 'genvault-catalog.json';
+    const defaultName = format === 'csv' ? 'izopix-catalog.csv' : 'izopix-catalog.json';
     const saveRes = await dialog.showSaveDialog(mainWindow, {
       defaultPath: defaultName,
       filters:
@@ -800,7 +800,7 @@ function registerIpc() {
         active: false,
         warningVaultOverlap: false,
         errorCode: 'PRO_REQUIRED',
-        errorMessage: 'Watch & Auto-Clean Folder requires GenVault Pro.',
+        errorMessage: 'Watch & Auto-Clean Folder requires Izopix Pro.',
       };
     }
 

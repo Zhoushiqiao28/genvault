@@ -112,7 +112,7 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
             <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/35 p-4 flex items-center justify-between gap-3">
               <div className="space-y-1 min-w-0">
                 <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 shrink-0" /> GenVault Pro Active
+                  <ShieldCheck className="w-4 h-4 shrink-0" /> Izopix Pro Active
                   {license.offlineGrace && (
                     <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[10px] font-medium flex items-center gap-1">
                       <WifiOff className="w-2.5 h-2.5" /> Offline Grace
